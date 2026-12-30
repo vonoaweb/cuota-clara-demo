@@ -214,9 +214,10 @@ CC.Model = (function () {
     var tope = hasta || CC.per.hoy();
     var ix = indice();
 
-    // Ya vienen ordenados del índice: solo hay que recortar al periodo
+    // Ya vienen ordenados del índice: solo hay que recortar al periodo.
+    // Un pago recibido en este periodo (por fecha) cuenta aquí aunque cubra meses futuros: queda como saldo a favor.
     var cargos = (ix.cargos[unidadId] || []).filter(function (c) { return c.periodo <= tope; });
-    var pagos = (ix.pagos[unidadId] || []).filter(function (p) { return p.periodo <= tope; });
+    var pagos = (ix.pagos[unidadId] || []).filter(function (p) { return CC.per.de(p.fecha) <= tope || p.periodo <= tope; });
     var rep = repartirUnidad(cargos, pagos, cargosDespues(ix.cargos[unidadId], tope));
 
     return {
@@ -316,7 +317,7 @@ CC.Model = (function () {
 
     // lo esperado son las cuotas del mes; los recargos se cobran, pero no se presupuestan
     var cargosP = CC.Store.cargos().filter(function (c) { return c.periodo === p && c.tipo !== 'recargo'; });
-    var pagosP = CC.Store.pagos().filter(function (x) { return x.periodo === p; });
+    var pagosP = CC.Store.pagos().filter(function (x) { return CC.per.de(x.fecha) === p || (!x.fecha && x.periodo === p); });
     var gastosP = gastosVigentes().filter(function (g) { return g.periodo === p; });
 
     var esperado = suma(cargosP, 'monto');
@@ -327,13 +328,18 @@ CC.Model = (function () {
     var pad = padron(p);
     var morosos = pad.filter(function (r) { return r.situacion.estado !== 'corriente'; });
     var carteraVencida = pad.reduce(function (a, r) { return a + Math.max(0, r.situacion.vencido); }, 0);
+    var porCobrarMes = Math.round(pad.reduce(function (a, r) {
+      return a + r.situacion.lineas.filter(function (l) { return l.cargo.periodo === p && l.cargo.tipo !== 'recargo'; })
+        .reduce(function (b, l) { return b + l.pendiente; }, 0);
+    }, 0) * 100) / 100;
+    var cubiertoMes = Math.max(0, Math.round((esperado - porCobrarMes) * 100) / 100);
 
     return {
       periodo: p,
       esperado: esperado,
       cobrado: cobrado,
-      porCobrar: Math.max(0, esperado - cobrado),
-      cobranzaPct: esperado > 0 ? cobrado / esperado : 0,
+      porCobrar: porCobrarMes,
+      cobranzaPct: esperado > 0 ? cubiertoMes / esperado : 0,
       egresos: egresos,
       egresosPagados: egresosPagados,
       egresosPendientes: egresos - egresosPagados,
@@ -768,10 +774,18 @@ CC.Model = (function () {
       if (l.pendiente > 0.005) break;
       if (l.cargo.tipo === 'cuota') ultimo = l.cargo.periodo;
     }
-    if (!ultimo) return null;
-    // lo que sobra a favor alcanza para más meses
     var u = CC.Store.unidad(unidadId), c = u ? cuota(u) : 0;
-    if (c > 0 && ap.aFavor >= c) ultimo = CC.per.suma(ultimo, Math.floor(ap.aFavor / c));
+    if (!ultimo) {
+      // pago a favor sin cuotas futuras creadas todavía: alcanza para los meses siguientes
+      if (!(ap.saldo > 0.005) && c > 0 && ap.aFavor >= c - 0.005) {
+        var ini = CC.Store.condominio().inicio || '';
+        var base = ini && ini > CC.per.hoy() ? CC.per.suma(ini, -1) : CC.per.hoy();
+        return CC.per.suma(base, Math.floor((ap.aFavor + 0.005) / c));
+      }
+      return null;
+    }
+    // lo que sobra a favor alcanza para más meses
+    if (c > 0 && ap.aFavor >= c - 0.005) ultimo = CC.per.suma(ultimo, Math.floor((ap.aFavor + 0.005) / c));
     return ultimo;
   }
 
@@ -1026,7 +1040,7 @@ CC.Model = (function () {
       var rep = repPorUnidad[p.unidadId][p.id];
       var det = rep && rep.lineas.length
         ? rep.lineas.map(function (l) { return l.concepto; }).slice(0, 2).join(', ') + (rep.lineas.length > 2 ? '…' : '')
-        : '';
+        : (p.nota || 'Saldo a favor / Pago adelantado');
       var usr = usrPorId[p.unidadId] || '';
       movs.push({
         fecha: p.fecha, tipo: 'cuota', id: p.id, folio: 'P-' + folio4(p.folio),
@@ -1197,13 +1211,29 @@ CC.Model = (function () {
       var f = ing[concepto] || (ing[concepto] = { concepto: concepto, total: 0, movs: [] });
       f.total += mov.monto; f.movs.push(mov); totalIng += mov.monto;
     }
+    // Pagos adelantados (cargos futuros > hasta o saldo a favor): se juntan en 1 solo renglón por pago en el mes en que entró el dinero
+    var adelPorPago = {};
     aplicacionDePagos().forEach(function (l) {
       if (!enRango(l.pago.fecha, desde, hasta) || !ok(l.pago.cuenta) || l.pago.enCondoVive) return;
       var usr = usrPorId[l.pago.unidadId] || '';
+      var esAdel = !l.periodoCargo || l.periodoCargo > hasta;
+      if (esAdel) {
+        var pid = l.pago.id;
+        if (!adelPorPago[pid]) {
+          adelPorPago[pid] = {
+            fecha: l.pago.fecha, folio: 'P-' + folio4(l.pago.folio), casa: l.casa, usuario: usr,
+            quien: 'Casa ' + l.casa + (usr ? ' · ' + usr : ''),
+            detalle: l.pago.nota || 'Saldo a favor / pago adelantado', forma: l.pago.metodo || '', cuenta: l.pago.cuenta || 'banco', monto: 0
+          };
+        }
+        adelPorPago[pid].monto = Math.round((adelPorPago[pid].monto + l.monto) * 100) / 100;
+        return;
+      }
       sumaIng(l.concepto, { fecha: l.pago.fecha, folio: 'P-' + folio4(l.pago.folio), casa: l.casa, usuario: usr,
         quien: 'Casa ' + l.casa + (usr ? ' · ' + usr : ''),
-        detalle: l.periodoCargo ? CC.fmt.periodo(l.periodoCargo) : 'a cuenta', forma: l.pago.metodo || '', cuenta: l.pago.cuenta || 'banco', monto: l.monto });
+        detalle: CC.fmt.periodo(l.periodoCargo), forma: l.pago.metodo || '', cuenta: l.pago.cuenta || 'banco', monto: l.monto });
     });
+    Object.keys(adelPorPago).forEach(function (pid) { sumaIng('Pagos adelantados', adelPorPago[pid]); });
     CC.Store.ingresos().forEach(function (i) {
       if (i.cancelado || !enRango(i.fecha, desde, hasta) || !ok(i.cuenta)) return;
       var cl = i.unidadId ? (clavePorId[i.unidadId] || '') : '';
@@ -1472,7 +1502,8 @@ CC.Model = (function () {
     if (!hist || !soloHist) {
       aplicacionDePagos().forEach(function (l) {
         if (l.pago.enCondoVive || (l.pago.cuenta || 'banco') !== cuentaId || CC.per.de(l.pago.fecha) !== per) return;
-        mas(ing, l.concepto, l.monto);
+        var con = (!l.periodoCargo || l.periodoCargo > per) ? 'Pagos adelantados' : l.concepto;
+        mas(ing, con, l.monto);
       });
       var e = estadoCuentaBanco(cuentaId, per);
       e.filas.forEach(function (m) {
@@ -1709,8 +1740,8 @@ CC.Model = (function () {
       if (CC.per.de(p.fecha) > hasta && p.periodo > hasta) return;
       movs.push({
         fecha: p.fecha,
-        concepto: 'Pago recibido · folio P-' + folio4(p.folio) + (p.metodo ? ' · ' + p.metodo : '') +
-          (p.referencia ? ' · ref. ' + p.referencia : ''),
+        concepto: 'Pago recibido · folio ' + (p.folioCV ? String(p.folioCV) : 'P-' + folio4(p.folio)) + (p.metodo ? ' · ' + p.metodo : '') +
+          (!p.folioCV && p.referencia ? ' · ref. ' + p.referencia : ''),
         cargo: 0, abono: Number(p.monto) || 0
       });
     });

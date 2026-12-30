@@ -94,7 +94,7 @@ CC.Ayuda = {
       para: 'Las cuotas del mes y los pagos que llegan.',
       pasos: [
         'Al empezar el mes: «Generar cuotas» crea la cuota de cada casa (el botón dice cuántas faltan).',
-        '«Registrar pago»: escoge la casa, palomea los meses que paga y el sistema suma el monto. Pon la forma de pago (efectivo va a la caja chica; transferencia, al banco).',
+        '«Registrar pago»: escoge la casa, palomea los meses que paga y el sistema suma el monto. Si un vecino paga por adelantado (por ejemplo $18,000), escoge «Saldo a favor / Pago adelantado»: entra 1 solo renglón por el monto completo en ese mes, la casa queda con su saldo a favor y cada vez que generes cuotas ($1,500) se rebaja solo mes con mes hasta llegar a $0.',
         'Al guardar sale su recibo con folio P-0001, P-0002…: se baja en PDF o se manda por WhatsApp.',
         'Si un pago se capturó mal: la ✕ del renglón lo cancela. Pide el motivo, el saldo de la casa se recalcula y el folio se queda tachado.',
         '«Pagaron por adelantado»: las casas que ya pagaron meses que no han llegado, hasta cuándo y con qué recibo. Al llegar el mes, esa cuota sale pagada sola.'

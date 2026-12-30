@@ -132,7 +132,7 @@ CC.Comprobantes = (function () {
     y = dato(doc, y, 'La cantidad de', CC.fmt.letras(p.monto), { tam: 8.5, despues: 8 });
 
     doc.texto('POR CONCEPTO DE', M, y, { tam: 6.8, negrita: true, color: GRIS });
-    var lineas = d.lineas.length ? d.lineas : [{ concepto: 'Pago a cuenta', monto: p.monto, completo: true }];
+    var lineas = d.lineas.length ? d.lineas : (d.aFavor > 0.005 ? [] : [{ concepto: 'Pago a cuenta', monto: p.monto, completo: true }]);
     var MAX = 5;
     lineas.slice(0, MAX).forEach(function (l) {
       var txt = l.concepto + (l.completo ? '' : ' (abono)');
@@ -147,7 +147,7 @@ CC.Comprobantes = (function () {
       y += 13;
     }
     if (d.aFavor > 0.005) {
-      doc.texto('Queda a favor para los meses siguientes', M + 88, y, { tam: 9, color: TINTA });
+      doc.texto('Saldo a favor (se descuenta solo cada mes)', M + 88, y, { tam: 9, color: TINTA });
       doc.texto(CC.fmt.money2(d.aFavor), DER - 18, y, { tam: 9, color: TINTA, alinear: 'der' });
       y += 13;
     }
@@ -187,7 +187,7 @@ CC.Comprobantes = (function () {
       'Recibo folio ' + folio('P-', p.folio),
       'Se aplicó a: ' + (d.lineas.length
         ? d.lineas.map(function (l) { return l.concepto + (l.completo ? '' : ' (abono)'); }).join('; ')
-        : 'pago a cuenta'),
+        : (d.aFavor > 0.005 ? 'saldo a favor (se descuenta solo cada mes)' : 'pago a cuenta')),
       'Saldo después del pago: ' + (sd > 0.005 ? CC.fmt.money2(sd) : sd < -0.005 ? CC.fmt.money2(-sd) + ' a favor' : 'al corriente'),
       '',
       'Gracias. ' + (c.administrador || 'La administración') + ', ' + c.nombre + '.'

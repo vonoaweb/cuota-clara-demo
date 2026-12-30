@@ -22,11 +22,14 @@ CC.HistorialPagos = (function () {
    */
   function adelanto(unidadId, periodo) {
     var rep = CC.Model.repartoPagos(unidadId), futuro = periodo >= CC.per.hoy();
-    var porMes = {}, sobra = 0, ultimo = null;
+    var porMes = {}, sobra = 0, ultimo = null, ultFavor = null;
     Object.keys(rep).forEach(function (id) {
       var x = rep[id], p = x.pago;
       if (p.cancelado || (!futuro && CC.per.de(p.fecha) > periodo)) return;
-      sobra = r2(sobra + x.aFavor);
+      if (x.aFavor > 0.005) {
+        sobra = r2(sobra + x.aFavor);
+        if (!ultFavor || p.fecha >= ultFavor.fecha) ultFavor = p;
+      }
       x.lineas.forEach(function (l) {
         if (l.tipo !== 'cuota' || l.periodo <= periodo) return;
         var m = porMes[l.periodo] = porMes[l.periodo] || { periodo: l.periodo, monto: 0, cargo: 0, folio: '', fecha: '', pagoId: '' };
@@ -41,9 +44,11 @@ CC.HistorialPagos = (function () {
       if (c.periodo > periodo && !(Number(c.monto) > 0.005) && Object.keys(porMes).length) porMes[c.periodo] = { periodo: c.periodo, monto: 0, cargo: 0, folio: '', fecha: '', pagoId: '' };
     });
     // lo que quedó a favor sin mes marcado alcanza para los que siguen
-    var sig = CC.per.suma(ultimo && ultimo > periodo ? ultimo : periodo, 1);
+    var ini = CC.Store.condominio().inicio || '';
+    var base = ultimo && ultimo > periodo ? ultimo : (ini && ini > periodo ? CC.per.suma(ini, -1) : periodo);
+    var sig = CC.per.suma(base, 1);
     for (var n = cuota > 0 ? Math.floor((sobra + 0.005) / cuota) : 0; n > 0; n--) {
-      porMes[sig] = { periodo: sig, monto: cuota, cargo: cuota, folio: '', fecha: '', pagoId: '' };
+      porMes[sig] = { periodo: sig, monto: cuota, cargo: cuota, folio: ultFavor ? folioDe(ultFavor) : '', fecha: ultFavor ? ultFavor.fecha : '', pagoId: ultFavor ? ultFavor.id : '', deFavor: true };
       sig = CC.per.suma(sig, 1);
     }
     var meses = Object.keys(porMes).sort().map(function (k) { return porMes[k]; }).filter(function (m) { return m.monto >= m.cargo - 0.005; });
@@ -131,7 +136,11 @@ CC.HistorialPagos = (function () {
     ((a && a.meses) || []).forEach(function (x) {
       var c = de(x.periodo);
       if (c.pagado > 0.005 || c.debe > 0.005) return;
-      c.pagado = x.monto; c.cubierto = true; if (!x.pagoId && ultimo) c.reg = ultimo;
+      c.pagado = x.monto; c.cubierto = true;
+      if (x.pagoId) {
+        var r = regs.filter(function (z) { return z.pagoId === x.pagoId; })[0];
+        if (r) c.reg = r;
+      } else if (ultimo) c.reg = ultimo;
     });
     Object.keys(m).forEach(function (p) {
       var c = m[p];

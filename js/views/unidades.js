@@ -546,12 +546,14 @@ CC.vistas.unidad = {
       var t = rp.lineas.slice(0, 2).map(function (l) { return l.concepto + (l.completo ? '' : ' (abono)'); }).join(' + ');
       return rp.lineas.length > 2 ? t + ' (+' + (rp.lineas.length - 2) + ')' : t;
     };
-    CC.Store.pagos().filter(function (p) { return p.unidadId === u.id && p.periodo <= ctx.periodo; })
+    CC.Store.pagos().filter(function (p) { return p.unidadId === u.id && (CC.per.de(p.fecha) <= ctx.periodo || p.periodo <= ctx.periodo); })
       .forEach(function (p) {
         var dp = detPago(p);
+        var fol = p.folioCV ? String(p.folioCV) : 'P-' + String(p.folio || 0).padStart(4, '0');
+        var det = dp || p.nota || 'Saldo a favor';
         movs.push({
           fecha: p.fecha,
-          concepto: 'Pago P-' + String(p.folio || 0).padStart(4, '0') + (dp ? ' · ' + dp : '') + ' — ' + (p.metodo || 'sin método') + (p.referencia ? ' · ref. ' + p.referencia : ''),
+          concepto: 'Pago ' + fol + ' · ' + det + ' — ' + (p.metodo || 'sin método') + (!p.folioCV && p.referencia ? ' · ref. ' + p.referencia : ''),
           cargo: 0, abono: p.monto, id: p.id
         });
       });
@@ -621,7 +623,7 @@ CC.vistas.unidad = {
         nota: '<span>' + (s.saldo > 0.005 ? 'por cobrar'
           : s.saldo < -0.005 ? 'a favor' + (CC.Model.pagadoHasta(u.id) ? ' · pagado hasta ' + esc(CC.fmt.periodoCorto(CC.Model.pagadoHasta(u.id))) : '')
           : 'sin adeudo') + '</span>'
-      }].concat(adel ? [{ lab: 'Pagado por adelantado', val: CC.fmt.money2(adel.monto), tono: 'good',
+      }].concat(adel && Math.abs(adel.monto - (s.aFavor || 0)) > 0.005 ? [{ lab: 'Pagado por adelantado', val: CC.fmt.money2(adel.monto), tono: 'good',
         nota: '<span>' + adel.meses.length + (adel.meses.length === 1 ? ' mes' : ' meses') + ' · hasta ' + esc(CC.fmt.periodoCorto(adel.hasta)) + '</span>' }] : [], [
       {
         lab: 'Meses vencidos', val: String(s.mesesVencidos),

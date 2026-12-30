@@ -59,7 +59,8 @@ CC.vistas.cobranza = {
     }
 
     /* --- Tabla de cobranza del periodo --- */
-    var pagosPeriodo = CC.Store.pagos().filter(function (x) { return x.periodo === p; });
+    // Cuenta lo que realmente entró en este periodo (por fecha de pago), incluyendo pagos adelantados / saldo a favor
+    var pagosPeriodo = CC.Store.pagos().filter(function (x) { return CC.per.de(x.fecha) === p || (!x.fecha && x.periodo === p); });
     var pagadoPorUnidad = {};
     pagosPeriodo.forEach(function (x) {
       pagadoPorUnidad[x.unidadId] = (pagadoPorUnidad[x.unidadId] || 0) + (Number(x.monto) || 0);
@@ -98,7 +99,10 @@ CC.vistas.cobranza = {
           ? '<span class="pill pill--good">' + (adelantado ? 'Adelantado' : 'Pagado') + '</span>'
           : pendMes < delMes - 0.005 ? '<span class="pill pill--warn">Parcial</span>'
             : '<span class="pill pill--mute">Pendiente</span>') + '</td>' +
-        '<td class="r ' + (s.saldo > 0.005 ? 'strong' : 'muted') + '">' + esc(CC.fmt.money2(Math.max(0, s.saldo))) + CC.HistorialPagos.etiqueta(u.id, p, s.saldo) + '</td>' +
+        '<td class="r ' + (s.saldo > 0.005 ? 'strong' : 'muted') + '">' +
+        (s.aFavor > 0.005 && !(s.saldo > 0.005)
+          ? '<span style="color:var(--good);font-weight:600">' + esc(CC.fmt.money2(s.aFavor)) + ' a favor</span>'
+          : esc(CC.fmt.money2(Math.max(0, s.saldo)))) + CC.HistorialPagos.etiqueta(u.id, p, s.saldo) + '</td>' +
         '<td class="c">' + CC.ui.pill(s.estado) + '</td>' +
         '<td class="r noprint" style="white-space:nowrap">' +
         '<button class="btn btn--sm btn--soft" data-pago="' + esc(u.id) + '">Pago</button> ' +
@@ -130,13 +134,13 @@ CC.vistas.cobranza = {
 
     /* --- Pagos recibidos --- */
     // Con los cancelados: siguen a la vista, tachados, para que no falte ningún folio
-    var recibidos = CC.Store.todosLosPagos().filter(function (x) { return x.periodo === p || (x.periodo > p && CC.per.de(x.fecha) === p); })
+    var recibidos = CC.Store.todosLosPagos().filter(function (x) { return CC.per.de(x.fecha) === p || x.periodo === p; })
       .sort(function (a, b) { return (b.folio || 0) - (a.folio || 0); });
     var repPorCasa = {};
     var conceptoPago = function (x) {
       if (!repPorCasa[x.unidadId]) repPorCasa[x.unidadId] = CC.Model.repartoPagos(x.unidadId);
       var rp = repPorCasa[x.unidadId][x.id];
-      if (!rp || !rp.lineas.length) return x.nota || 'Pago a cuenta';
+      if (!rp || !rp.lineas.length) return x.nota || 'Saldo a favor / Pago adelantado';
       var txt = rp.lineas.slice(0, 2).map(function (l) {
         return l.concepto + (l.completo ? '' : ' (abono)');
       }).join(' + ');
@@ -165,7 +169,7 @@ CC.vistas.cobranza = {
                 '<td class="r noprint"><span class="pill pill--mute" title="' + esc(x.motivoCancelacion || '') + '">Cancelado</span></td></tr>';
             }
             return '<tr>' +
-              '<td class="mono" style="font-size:12px">' + esc(CC.Comprobantes.folio('P-', x.folio)) + '</td>' +
+              '<td class="mono" style="font-size:12px">' + esc(x.folioCV ? String(x.folioCV) : CC.Comprobantes.folio('P-', x.folio)) + '</td>' +
               '<td class="mono" style="font-size:12px">' + esc(CC.fmt.fechaCorta(x.fecha)) + '</td>' +
               '<td class="strong">' + esc(u ? u.clave : '—') +
               (x.convenioId ? ' <span class="pill pill--flat pill--mute">convenio</span>' : '') + '</td>' +
@@ -353,6 +357,7 @@ CC.vistas.cobranza = {
 
     var CONCEPTOS = [
       ['cuota', 'Mantenimiento (cuota)'],
+      ['afavor', 'Saldo a favor / Pago adelantado'],
       ['recargo', 'Recargo'],
       ['tag', 'TAG'],
       ['terraza', 'Renta de terraza'],
@@ -464,6 +469,7 @@ CC.vistas.cobranza = {
       '<label class="field" id="pQueWrap" hidden><span class="field__lab">Mes actual o adelanto</span>' +
       '<select class="input" id="pQue">' +
       '<option value="actual">Mes actual (1 mes)</option>' +
+      '<option value="afavor">Dejar como saldo a favor (se rebaja solo al generar cada mes)</option>' +
       '<option value="adel1">Adelantar 1 mes (siguiente)</option>' +
       '<option value="2">Adelantar 2 meses</option>' +
       '<option value="3">Adelantar 3 meses</option>' +
@@ -560,7 +566,9 @@ CC.vistas.cobranza = {
             (uu.inquilino ? ' · <b>Arrendatario:</b> ' + esc(uu.inquilino) + (uu.telInquilino ? ' · ' + esc(uu.telInquilino) : '') : '') +
             ' · ' + (s.saldo > 0.005
               ? '<span style="color:var(--crit);font-weight:600">Saldo actual: ' + esc(CC.fmt.money2(s.saldo)) + '</span>'
-              : '<span style="color:var(--good);font-weight:600">Al corriente</span>');
+              : s.aFavor > 0.005
+                ? '<span style="color:var(--good);font-weight:600">Saldo a favor: ' + esc(CC.fmt.money2(s.aFavor)) + '</span>'
+                : '<span style="color:var(--good);font-weight:600">Al corriente</span>');
           cvActual = CC.Model.convenioDe(selU.value);
           cvWrap.hidden = !cvActual;
           if (cvActual && cvActual.siguiente) {
@@ -650,7 +658,44 @@ CC.vistas.cobranza = {
           }
         }
 
+        function esModoAFavor() {
+          return selCon.value === 'afavor' || (selCon.value === 'cuota' && selQue.value === 'afavor');
+        }
+
+        function pintarSaldoFavor() {
+          var u = CC.Store.unidad(selU.value);
+          var cuotaU = u ? CC.Model.cuota(u) : 0;
+          var m = Math.round((Number(inMonto.value) || 0) * 100) / 100;
+          var fechaVal = cuerpo.querySelector('#pFecha').value || CC.per.hoyISO();
+          var mesTxt = CC.fmt.periodo(CC.per.de(fechaVal)).toLowerCase();
+          var nMeses = cuotaU > 0 && m > 0 ? Math.floor((m + 0.005) / cuotaU) : 0;
+          var sobra = cuotaU > 0 && m > 0 ? Math.round((m - nMeses * cuotaU) * 100) / 100 : 0;
+          var alcance = nMeses > 0
+            ? 'Alcanza para <strong>' + nMeses + (nMeses === 1 ? ' cuota' : ' cuotas') + '</strong> de ' + esc(CC.fmt.money2(cuotaU)) +
+              (sobra > 0.005 ? ' y sobran ' + esc(CC.fmt.money2(sobra)) : '') + '.'
+            : (cuotaU > 0 ? 'Cuota mensual de esta casa: ' + esc(CC.fmt.money2(cuotaU)) + '.' : '');
+          cajaMeses.innerHTML = '<div class="note note--adelanto" style="margin:0"><div>' +
+            '<strong>Saldo a favor (sin crear cargos futuros):</strong> ' +
+            (m > 0
+              ? 'entra <strong>1 solo renglón por ' + esc(CC.fmt.money2(m)) + '</strong> en ' + esc(mesTxt) + ' y la casa queda con <strong>' + esc(CC.fmt.money2(m)) + ' a favor</strong>. ' + alcance + ' '
+              : 'escribe arriba el monto completo que dio el vecino (por ejemplo, $18,000.00). ') +
+            'Cada mes, cuando des clic en <strong>«Generar cuotas»</strong>, se rebajará ' + esc(CC.fmt.money2(cuotaU || 1500)) + ' solo hasta quedar en $0.00.' +
+            '</div></div>';
+          hint.textContent = m > 0
+            ? ('Queda como saldo a favor de ' + CC.fmt.money2(m) + ' en ' + mesTxt)
+            : 'Escribe el monto total que entregó el vecino';
+        }
+
         function actualizarMantenimiento(reproponerDesde) {
+          if (selQue.value === 'afavor') {
+            wrapDesde.hidden = true;
+            wrapMesesN.hidden = true;
+            planMant = { items: [], saltados: [], total: 0 };
+            filasActuales = [];
+            pintarSaldoFavor();
+            return;
+          }
+          wrapDesde.hidden = false;
           if (reproponerDesde) ponerDesdeSugerido();
           var q = selQue.value;
           wrapMesesN.hidden = q !== 'otro';
@@ -696,15 +741,22 @@ CC.vistas.cobranza = {
         function actualizarModo(reproponerDesde) {
           var con = selCon.value;
           var esMant = con === 'cuota';
+          var esFav = con === 'afavor';
           wrapQue.hidden = !esMant;
-          wrapDesde.hidden = !esMant;
+          wrapDesde.hidden = !esMant || selQue.value === 'afavor';
           wrapMesesN.hidden = !esMant || selQue.value !== 'otro';
           wrapOtro.hidden = con !== 'otro';
-          // en mantenimiento los meses ya se ven abajo; aquí decía otro mes y confundía
-          cuerpo.querySelector('#pPeriodoWrap').hidden = esMant;
+          // en mantenimiento y saldo a favor el mes lo da la fecha del pago
+          cuerpo.querySelector('#pPeriodoWrap').hidden = esMant || esFav;
           planMant = { items: [], saltados: [], total: 0 };
           filasActuales = [];
 
+          if (esFav) {
+            if (!(Number(inMonto.value) > 0)) inMonto.value = '';
+            pintarSaldoFavor();
+            setTimeout(function () { inMonto.focus(); }, 0);
+            return;
+          }
           if (con === 'adeudos') {
             var pend = pendientesCasa(selU.value);
             pintarFilas(pend, 'Marca los conceptos que paga (puedes editar el monto si es abono parcial)',
@@ -732,6 +784,7 @@ CC.vistas.cobranza = {
 
         // Si el usuario edita el monto arriba y solo hay 1 fila marcada, mantener sincronizado ese abono parcial
         inMonto.addEventListener('input', function () {
+          if (esModoAFavor()) { pintarSaldoFavor(); return; }
           if (!filasActuales.length) return;
           var marcados = [];
           filasActuales.forEach(function (m, i) {
@@ -756,6 +809,7 @@ CC.vistas.cobranza = {
         selQue.onchange = function () { actualizarMantenimiento(true); };
         selDesde.onchange = function () { actualizarMantenimiento(false); };
         inMesesN.oninput = function () { actualizarMantenimiento(false); };
+        cuerpo.querySelector('#pFecha').onchange = function () { if (esModoAFavor()) pintarSaldoFavor(); };
         selMetodo.onchange = function () { selCuenta.value = selMetodo.value === 'Efectivo' ? 'caja' : 'banco'; };
         selU.onchange = function () {
           llenarConceptos(false);
@@ -787,15 +841,19 @@ CC.vistas.cobranza = {
             CC.ui.toast('Marca al menos un concepto que paga, o elige otro concepto arriba', 'crit');
             return;
           }
-          var esNuevoSeparado = con !== 'adeudos' && con !== 'cuota' && !filasMarcadas.length;
+          var esSaldoFavor = esModoAFavor();
+          var esNuevoSeparado = !esSaldoFavor && con !== 'adeudos' && con !== 'cuota' && !filasMarcadas.length;
           var nombreNuevo = con === 'otro' ? inOtro.value.trim() : (NOMBRES_CON[con] || 'Cargo');
           if (esNuevoSeparado && !nombreNuevo) {
             CC.ui.toast('Escribe qué concepto paga', 'crit'); inOtro.focus(); return;
           }
 
+          // En saldo a favor el periodo del movimiento es el mes en que realmente entró el dinero (fecha del pago)
+          if (esSaldoFavor) perPago = CC.per.de(fechaP);
+
           // Ningún mes tocado puede estar cerrado
           var tocados = [CC.per.de(fechaP), perPago];
-          if (con === 'cuota') tocados = tocados.concat(planMant.items.filter(function (x) { return !x.existente; }).map(function (x) { return x.periodo; }));
+          if (con === 'cuota' && !esSaldoFavor) tocados = tocados.concat(planMant.items.filter(function (x) { return !x.existente; }).map(function (x) { return x.periodo; }));
           var cerrado = tocados.filter(function (x) { return CC.Store.mesCerrado(x); })[0];
           if (cerrado) {
             CC.ui.toast('El mes de ' + CC.fmt.periodo(cerrado) + ' ya está cerrado. Cambia la fecha o el periodo, ' +
@@ -806,7 +864,9 @@ CC.vistas.cobranza = {
           var aplica = [], creoCargos = [];   // los cargos que nacen con este pago: si se elimina, se van con él
           var notaAuto = '';
 
-          if (con === 'cuota') {
+          if (esSaldoFavor) {
+            notaAuto = 'Saldo a favor / Pago adelantado';
+          } else if (con === 'cuota') {
             var nuevos = [];
             var mapNuevo = {};
             planMant.items.forEach(function (it, idx) {

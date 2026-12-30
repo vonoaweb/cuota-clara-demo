@@ -60,7 +60,9 @@ CC.CorregirMeses = (function () {
     function suma() { return r2(e.meses.concat(e.otras).reduce(function (a, m) { return a + (Number(m.monto) || 0); }, 0)); }
     e.pintarSuma = function () {
       var t = r2(monto()), s = suma(), d = r2(t - s);
-      sumaEl.innerHTML = 'Repartido ' + esc(CC.fmt.money2(s)) + ' de ' + esc(CC.fmt.money2(t)) + (Math.abs(d) < 0.005 ? '. Cuadra.' : d > 0 ? '. <strong>Quedan ' + esc(CC.fmt.money2(d)) + ' a favor.</strong>' : '. <strong style="color:var(--crit)">Sobran ' + esc(CC.fmt.money2(-d)) + ' en los meses.</strong>');
+      sumaEl.innerHTML = !e.meses.length && !e.otras.length
+        ? 'Sin meses fijos: <strong>' + esc(CC.fmt.money2(t)) + ' queda como saldo a favor</strong> y se descuenta solo al generar cada mes.'
+        : 'Repartido ' + esc(CC.fmt.money2(s)) + ' de ' + esc(CC.fmt.money2(t)) + (Math.abs(d) < 0.005 ? '. Cuadra.' : d > 0 ? '. <strong>Quedan ' + esc(CC.fmt.money2(d)) + ' a favor.</strong>' : '. <strong style="color:var(--crit)">Sobran ' + esc(CC.fmt.money2(-d)) + ' en los meses.</strong>');
     };
     function pintar() {
       caja.innerHTML = e.meses.map(function (m, i) {
@@ -148,6 +150,8 @@ CC.CorregirMeses = (function () {
       cambios.periodo = primero && primero > del ? primero : p.periodo <= del ? p.periodo : del;
       if (otraCasa) cambios.unidadId = unidadId;
       if (p.enCondoVive) cambios.nota = ed.meses.length ? 'Pagado por adelantado en el sistema anterior: ' + ed.meses.map(function (m) { return nombre(m.per).toLowerCase(); }).join(', ') : cambios.nota;
+    } else if ((!p.aplica || !p.aplica.length) && cambios.fecha) {
+      cambios.periodo = CC.per.de(cambios.fecha);
     }
     try { r = CC.Store.editarPago(p.id, cambios); }
     catch (e) { nuevos.forEach(function (c) { CC.Store.borrarCargo(c.id); }); throw e; }
