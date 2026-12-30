@@ -210,7 +210,7 @@ CC.vistas.ajustes = {
           '(se guardan 90 días) y las fotos y firmas quedan en <strong>Imagenes</strong>. Para tener otra copia fuera de la computadora, ' +
           'copia la carpeta completa a una memoria USB: así va todo. «Guardar base de datos» guarda solo los datos, sin fotos.</p>' +
           '<div class="formrow" style="gap:9px"><button class="btn btn--soft" id="bCarpeta">Abrir la carpeta de datos</button>' +
-          '<button class="btn btn--ghost" id="bBuscarAct">Buscar actualizaciones</button>' +
+          '<button class="btn btn--ghost" id="bBuscarAct">Actualizar programa</button>' +
           '<span class="field__hint" style="align-self:center">Versión ' + esc(CC.Escritorio.version) + '</span></div>'
         : persistente
         ? '<p style="font-size:12.5px;color:var(--ink-2);max-width:66ch">La información se guarda en este navegador y sigue ' +
@@ -219,6 +219,13 @@ CC.vistas.ajustes = {
         : '<div class="note note--demo"><div><strong>Este navegador no permite guardar datos.</strong> ' +
           'Puedes usar la aplicación, pero los cambios se pierden al cerrar la pestaña. Suele pasar en ventanas privadas.</div></div>') +
 
+      '<div style="border:1px solid var(--rule);border-radius:10px;padding:12px 14px">' +
+      '<p class="eyebrow" style="margin-bottom:6px">Traer todo de CondoVive</p>' +
+      '<p class="field__hint" style="margin-bottom:8px">Lo que debía cada casa al empezar con este programa (' +
+      esc(CC.fmt.periodo(CC.per.suma(CC.Store.condominio().inicio || CC.per.hoy(), -1)).toLowerCase()) +
+      ' hacia atrás), los dueños, los arrendatarios y sus teléfonos: se suben juntos los Excel de Unidades y de Saldos de CondoVive.</p>' +
+      '<button class="btn btn--soft" id="bSaldosCV">Traer todo de CondoVive</button> ' +
+      '<button class="btn btn--ghost" id="bAdeudosMano">Poner adeudos casa por casa</button></div>' +
       '<div class="formrow" style="gap:9px">' +
       '<button class="btn" id="bDescargar">Guardar base de datos</button>' +
       '<button class="btn btn--ghost" id="bAbrirArchivo">Abrir desde archivo</button>' +
@@ -230,7 +237,13 @@ CC.vistas.ajustes = {
       'gastos, recibos y reglamento. Guárdalo en una carpeta o en una memoria USB. ' +
       'Con "Abrir desde archivo" se recupera tal cual, en esta o en otra computadora.</p>' +
 
-      (CC.Perfil && CC.Perfil.produccion ? '' :
+      (CC.Perfil && CC.Perfil.produccion
+        ? '<div style="border-top:1px solid var(--rule);padding-top:16px;margin-top:4px">' +
+          '<p class="eyebrow" style="margin-bottom:8px">Borrar todo</p>' +
+          '<button class="btn btn--ghost" id="bBorrarTodo" style="color:var(--crit)">Borrar todo y empezar de nuevo</button>' +
+          '<p class="field__hint" style="margin-top:8px">Para cuando se hicieron pruebas y se quiere capturar todo otra vez. ' +
+          'Pide una contraseña que tiene Vonoa.</p></div>'
+        :
       '<div style="border-top:1px solid var(--rule);padding-top:16px;margin-top:4px">' +
       '<p class="eyebrow" style="margin-bottom:8px">Empezar de nuevo</p>' +
       '<div class="formrow" style="gap:9px">' +
@@ -270,6 +283,7 @@ CC.vistas.ajustes = {
           'corrigió o canceló cada cosa.</p><div class="formrow" style="margin-top:12px"><a class="btn" href="#/inicio">Crear los usuarios</a></div></div>') +
       '</div>');
 
+    if (CC.Correo.puede()) out.push('<div class="panelbox" id="correoEnvio"><div class="panelbox__head"><h3>Correo para enviar</h3><span class="eyebrow">Solo en esta computadora</span></div><div class="panelbox__body" id="aCorreo"></div></div>');
     /* --- Pantalla: colores y tamaño de letra (de esta computadora) --- */
     out.push(
       '<div class="panelbox"><div class="panelbox__head"><h3>Pantalla</h3><span class="eyebrow">Solo en esta computadora</span></div>' +
@@ -303,6 +317,7 @@ CC.vistas.ajustes = {
     raiz.querySelectorAll('[data-letra]').forEach(function (b) {
       b.onclick = function () { CC.ui.aplicarLetra(b.getAttribute('data-letra')); redibujar(); };
     });
+    if (raiz.querySelector('#aCorreo')) CC.Correo.ajustes(raiz.querySelector('#aCorreo'));
     if (ctx.param) {
       var ancla = raiz.querySelector('#' + ctx.param);
       if (ancla) setTimeout(function () { ancla.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
@@ -460,13 +475,7 @@ CC.vistas.ajustes = {
     var bCarpeta = raiz.querySelector('#bCarpeta');
     if (bCarpeta) bCarpeta.onclick = function () { CC.Escritorio.abrirCarpeta(); };
     var bBuscar = raiz.querySelector('#bBuscarAct');
-    if (bBuscar) bBuscar.onclick = function () {
-      bBuscar.disabled = true;
-      CC.Escritorio.buscarActualizacion().then(function (hay) {
-        bBuscar.disabled = false;
-        CC.ui.toast(hay ? 'Hay una versión nueva; se está descargando y te aviso para reiniciar' : 'Ya tienes la versión más reciente', 'good');
-      });
-    };
+    if (bBuscar) bBuscar.onclick = CC.Escritorio.actualizar;
 
     raiz.querySelector('#bDescargar').onclick = function () {
       var nombre = (CC.Store.condominio().nombre || 'condominio')
@@ -545,10 +554,55 @@ CC.vistas.ajustes = {
         'Se borra todo lo que hay ahora, incluidos los datos de ejemplo, y quedas con la estructura vacía. ' +
         'Si quieres conservar lo actual, copia primero el respaldo.',
         'Borrar y empezar', function () {
-          CC.Store.empezarDeCero({ nombre: 'Mi condominio' });
+          // En la prueba de un condominio ya sabemos cómo se llama
+          var suyo = CC.Perfil && CC.Perfil.prueba && CC.Perfil.condominio && CC.Perfil.condominio.nombre;
+          CC.Store.empezarDeCero({ nombre: suyo || 'Mi condominio' });
           CC.ui.toast('Listo: ahora sigue los Primeros pasos', 'good');
           location.hash = '#/inicio';
         }, true);
+    };
+
+    var bSaldosCV = raiz.querySelector('#bSaldosCV');
+    if (bSaldosCV) bSaldosCV.onclick = function () { CC.vistas.inicio.traerTodo(); };
+    var bAdeudosMano = raiz.querySelector('#bAdeudosMano');
+    if (bAdeudosMano) bAdeudosMano.onclick = function () { CC.vistas.inicio.pasoAdeudos(); };
+
+    /* Borrar todo con contraseña (Mallorca, 14-dic-2026). Solo se guarda la huella de la contraseña, nunca la contraseña. */
+    var bBorrar = raiz.querySelector('#bBorrarTodo');
+    if (bBorrar) bBorrar.onclick = function () {
+      CC.ui.modal('Borrar todo y empezar de nuevo',
+        '<p style="font-size:13.5px;color:var(--ink-2);line-height:1.6">Se borran <strong>todas</strong> las casas, pagos, cargos, ' +
+        'egresos, recibos, avisos, usuarios y la bitácora. El programa queda vacío, como el primer día, para volver a capturar todo.</p>' +
+        '<label class="check" style="margin-top:12px"><input type="checkbox" id="btCopia" checked> ' +
+        '<span>Guardar antes una copia de lo que hay (por si acaso)</span></label>' +
+        '<label class="field" style="margin-top:12px"><span class="field__lab">Contraseña</span>' +
+        '<input class="input" id="btClave" type="password" autocomplete="off"></label>' +
+        '<label class="field" style="margin-top:10px"><span class="field__lab">Escribe BORRAR para confirmar</span>' +
+        '<input class="input" id="btConfirma" autocomplete="off"></label>' +
+        '<div class="formactions">' +
+        '<button type="button" class="btn btn--ghost" id="btNo">Cancelar</button>' +
+        '<button type="button" class="btn btn--crit" id="btSi">Borrar todo</button></div>',
+        function (cuerpo) {
+          var q = function (id) { return cuerpo.querySelector('#' + id); };
+          q('btNo').onclick = CC.ui.cerrarModal;
+          setTimeout(function () { q('btClave').focus(); }, 0);
+          q('btSi').onclick = function () {
+            if (q('btConfirma').value.trim().toUpperCase() !== 'BORRAR') { CC.ui.toast('Escribe BORRAR para confirmar', 'crit'); return; }
+            var datos = new TextEncoder().encode('cuota-clara-borrar-todo·' + q('btClave').value.trim());
+            crypto.subtle.digest('SHA-256', datos).then(function (h) {
+              var hex = Array.prototype.map.call(new Uint8Array(h), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+              if (hex !== '6e193f09a17dcf7faec35ce34fc74e68ee5612816fefe3d820d4cfc190f68b5a') { CC.ui.toast('La contraseña no es correcta', 'crit'); return; }
+              if (q('btCopia').checked) raiz.querySelector('#bDescargar').click();
+              var nombre = CC.Store.condominio().nombre;
+              setTimeout(function () {
+                CC.Store.borrarTodo({ nombre: nombre || 'Mi condominio' });
+                CC.ui.cerrarModal();
+                CC.ui.toast('Listo: todo quedó en blanco. Sigue los Primeros pasos', 'good');
+                location.hash = '#/inicio';
+              }, 600);
+            });
+          };
+        });
     };
 
     var bEjemplo = raiz.querySelector('#bEjemplo');

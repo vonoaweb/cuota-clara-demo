@@ -50,8 +50,54 @@ window.CC = window.CC || {};
     if (pendiente) { E.escribirSync(pendiente); pendiente = null; }
   });
 
-  /* Versión nueva descargada: un aviso para reiniciar cuando les convenga */
-  E.alActualizacionLista(function (info) {
+  /* Versión nueva. Llega sola; con el botón «Actualizar programa» se ve el avance,
+     se instala sin preguntar nada y el programa se vuelve a abrir. */
+  function instalar() {
+    if (pendiente) { E.escribirSync(pendiente); pendiente = null; }
+    return Promise.resolve(E.instalarActualizacion());
+  }
+  function caja() { return document.getElementById('actCaja'); }
+  function fallo() {
+    var c = caja();
+    if (!c) return;
+    c.innerHTML = '<p>No se pudo actualizar. Revisa el internet e inténtalo otra vez.</p><p class="field__hint">El programa sigue funcionando igual y tus datos no se tocaron.</p>' +
+      '<div class="formrow"><button type="button" class="btn" id="actOtra">Intentar otra vez</button></div>';
+    c.querySelector('#actOtra').onclick = buscar;
+  }
+  function avance(p) {
+    var c = caja();
+    if (!c) return;
+    if (!c.querySelector('progress')) {
+      c.innerHTML = '<p>Descargando la versión nueva… <strong id="actPor"></strong></p><progress class="correo__barra" id="actBarra" max="100" value="0" aria-label="Avance de la descarga"></progress>' +
+        '<p class="field__hint">Al terminar se instala y el programa se vuelve a abrir solo. Tus datos no se tocan. Si cierras esta ventana, sigue bajando y te avisa.</p>';
+    }
+    c.querySelector('#actBarra').value = p;
+    c.querySelector('#actPor').textContent = p + ' %';
+  }
+  function ponerInstalando(v) {
+    var c = caja();
+    if (!c) return;
+    c.innerHTML = '<p><strong>Instalando la versión ' + CC.ui.esc(v) + '…</strong> El programa se cierra y se vuelve a abrir solo en un momento.</p>';
+    setTimeout(function () { if (caja()) instalar(); else avisoLista(v); }, 1500);
+  }
+  function buscar() {
+    var c = caja();
+    if (!c) return;
+    c.innerHTML = '<p>Buscando una versión nueva…</p>';
+    E.buscarActualizacion().then(function (r) {
+      c = caja();
+      if (!c) return;
+      if (r && r.estado === 'lista') { ponerInstalando(r.version); return; }
+      if (r && r.estado === 'bajando') { if (!c.querySelector('progress') && !/Instalando/.test(c.textContent)) avance(0); return; }
+      if (r && r.estado === 'alDia') { c.innerHTML = '<p class="vistaenv__listo">Ya tienes la versión más reciente (' + CC.ui.esc(E.version) + ').</p>'; return; }
+      fallo();
+    }).catch(fallo);
+  }
+  function actualizar() {
+    CC.ui.modal('Actualizar programa', '<div class="vistaenv" id="actCaja" aria-live="polite"></div>');
+    buscar();
+  }
+  function avisoLista(v) {
     var aviso = document.getElementById('avisoActualizacion');
     if (!aviso) {
       aviso = document.createElement('div');
@@ -59,16 +105,32 @@ window.CC = window.CC || {};
       aviso.className = 'actualizacion';
       document.body.appendChild(aviso);
     }
-    aviso.innerHTML = '<span><strong>Hay una versión nueva del sistema (' + CC.ui.esc(info.version) + ').</strong> ' +
-      'Sus datos no se tocan.</span>' +
+    aviso.innerHTML = '<span><strong>Hay una versión nueva del sistema (' + CC.ui.esc(v) + ').</strong> ' +
+      'Tus datos no se tocan.</span>' +
       '<button type="button" class="btn btn--sm" id="bActualizar">Reiniciar y actualizar</button>' +
       '<button type="button" class="iconbtn" id="bLuego" title="Después">' + CC.ui.icono('cerrar', 'i--sm') + '</button>';
-    document.getElementById('bActualizar').onclick = function () {
-      if (pendiente) { E.escribirSync(pendiente); pendiente = null; }
-      E.instalarActualizacion();
-    };
+    document.getElementById('bActualizar').onclick = function () { this.disabled = true; this.textContent = 'Instalando…'; instalar(); };
     document.getElementById('bLuego').onclick = function () { aviso.remove(); };
-  });
+  }
+  E.alActualizacionLista(function (info) { if (caja()) ponerInstalando(info.version); else avisoLista(info.version); });
+  if (E.alAvanceActualizacion) E.alAvanceActualizacion(function (p) { avance(p.porciento); });
+  if (E.alErrorActualizacion) E.alErrorActualizacion(fallo);
+  // Al volver el internet se busca de inmediato
+  window.addEventListener('online', function () { E.buscarActualizacion().then(function (r) { if (r && r.estado === 'lista' && !caja()) avisoLista(r.version); }); });
+  // Avisa que esta versión abrió bien; si no, el programa regresa solo a la anterior
+  if (E.abrio) window.addEventListener('load', function () { setTimeout(function () { if (CC.vistas && CC.Store && document.getElementById('main')) E.abrio(); }, 500); });
+  // Si se acaba de actualizar, que lo sepan
+  try {
+    var antes = localStorage.getItem('cc-version');
+    if (antes && antes !== E.version) window.addEventListener('load', function () { CC.ui.toast('Programa actualizado a la versión ' + E.version, 'good'); });
+    localStorage.setItem('cc-version', E.version);
+  } catch (e) { /* sin memoria del navegador */ }
+  var bAct = document.getElementById('bActPrograma');
+  if (bAct) {
+    bAct.hidden = false;
+    bAct.querySelector('small').textContent = 'Versión ' + E.version;
+    bAct.onclick = actualizar;
+  }
 
   // Recibos, reportes y respaldos van a Documentos\Cuota Clara\Documentos: que se sepa dónde quedó
   if (E.alDocumentoGuardado) {
@@ -83,6 +145,6 @@ window.CC = window.CC || {};
     version: E.version,
     abrirCarpeta: function () { return E.abrirCarpeta(); },
     rutas: function () { return E.rutas(); },
-    buscarActualizacion: function () { return E.buscarActualizacion(); }
+    actualizar: actualizar
   };
 })();

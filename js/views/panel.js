@@ -14,6 +14,35 @@ function casaDeMuestra(periodo) {
   return mayor ? mayor.unidad : null;
 }
 
+function graficasPanel(p) {
+  var esc = CC.ui.esc, G = CC.Graficas;
+  var caja = function (t, c, sub) {
+    return '<div class="panelbox"><div class="panelbox__head"><h3>' + esc(t) + '</h3>' + (sub ? '<span class="muted" style="font-size:12px">' + esc(sub) + '</span>' : '') +
+      '</div><div class="panelbox__body">' + c + '</div></div>';
+  };
+  var meses = [], ing = [], egr = [], sal = [];
+  for (var per = CC.per.suma(p, -11); per <= p; per = CC.per.suma(per, 1)) {
+    var r = CC.Model.resultadosMes(per, null);
+    meses.push(per); ing.push(r.totalIngresos); egr.push(r.totalEgresos); sal.push(r.financiero.final);
+  }
+  while (meses.length > 1 && !ing[0] && !egr[0]) { meses.shift(); ing.shift(); egr.shift(); sal.shift(); }
+  var anio = CC.Model.resultadosCompletos(p.slice(0, 4) + '-01', p, null);
+  var egresosAnio = anio.fijos.concat(anio.variables, anio.otros).map(function (x) { return { nombre: x.concepto, valor: x.total }; });
+  var casas = CC.Store.unidades(), alCorriente = casas.filter(function (u) { return CC.Model.situacion(u.id, p).saldo <= 0.005; }).length;
+  var rango = meses.length > 1 ? CC.Graficas.etiquetaMes(meses[0]) + ' a ' + CC.Graficas.etiquetaMes(meses[meses.length - 1]) : '';
+  return '<div class="section"><div class="section__head"><h2>Gráficas</h2><a class="btn btn--sm btn--ghost" href="#/informes/anual">Ver reportes</a></div>' +
+    '<div class="viz-root viz-graficas" style="margin-top:0">' +
+    caja('Ingresos contra egresos', G.barrasMes(meses, [{ nombre: 'Ingresos', valores: ing, color: '--viz-1' }, { nombre: 'Egresos', valores: egr, color: '--viz-2' }]), rango) +
+    caja('Saldo final de cada mes', G.linea(meses, sal, { nombre: 'Saldo final' }), rango) +
+    caja('Egresos por concepto ' + p.slice(0, 4), G.ranking(egresosAnio, { color: '--viz-2' }), CC.fmt.money2(anio.totalEgresos)) +
+    caja('Ingresos por concepto ' + p.slice(0, 4), G.ranking(anio.ingresos.map(function (x) { return { nombre: x.concepto, valor: x.total }; }), { color: '--viz-1' }), CC.fmt.money2(anio.totalIngresos)) +
+    caja('Gastos fijos, variables y otros en ' + p.slice(0, 4), G.segmentos([
+      { nombre: 'Gastos fijos', valor: anio.totalFijos, color: '--viz-1' }, { nombre: 'Gastos variables', valor: anio.totalVariables, color: '--viz-2' },
+      { nombre: 'Otros gastos', valor: anio.totalOtros, color: '--viz-3' }])) +
+    caja('Casas al corriente', G.medidor(alCorriente, casas.length, 'Sin adeudo') + G.medidor(casas.length - alCorriente, casas.length, 'Con adeudo')) +
+    '</div></div>';
+}
+
 CC.vistas.panel = {
   titulo: 'Panel',
   sub: function (ctx) {
@@ -33,6 +62,8 @@ CC.vistas.panel = {
   render: function (ctx) {
     var p = ctx.periodo;
     var r = CC.Model.resumen(p);
+    // meses de antes de empezar: lo del estado de resultados, para que el Panel diga lo mismo que Reportes
+    var hm = CC.Model.esHistorico(p) ? CC.Model.resultadosMes(p, null) : null;
     var caja = CC.Model.caja(p);
     var fondo = CC.Model.fondoReserva(p);
     var esc = CC.ui.esc;
@@ -59,10 +90,10 @@ CC.vistas.panel = {
     /* --- Lo de todos los días, a un clic --- */
     out.push('<div class="atajos" role="navigation" aria-label="Lo de todos los días">' + [
       ['pago', 'mas', 'Registrar un pago', 'Alguien pagó su cuota'],
-      ['gasto', 'gastos', 'Registrar un egreso', 'Salió dinero, con su comprobante'],
+      ['gasto', 'gastos', 'Registrar un egreso', 'Un pago del condominio, con su comprobante'],
       ['#/adeudos', 'wa', 'Avisar a quien debe', 'Por WhatsApp o correo'],
       ['#/unidades', 'unidades', 'Buscar una casa', 'Su estado de cuenta y su historial'],
-      ['arqueo', 'caja', 'Contar la caja chica', 'Ver si cuadra el efectivo'],
+      ['#/caja', 'caja', 'Banco y caja chica', 'Lo que hay en cada cuenta y los traspasos'],
       ['#/folios', 'folios', 'Revisar folios', 'Que no falte ninguno; quién hizo qué']
     ].map(function (a) {
       var dentro = CC.ui.icono(a[1]) + '<span><strong>' + esc(a[2]) + '</strong><small>' + esc(a[3]) + '</small></span>';
@@ -115,25 +146,28 @@ CC.vistas.panel = {
         nota: '<span>Banco ' + esc(CC.fmt.money(CC.Model.saldoCuenta('banco'))) + ' · caja chica ' +
           esc(CC.fmt.money(CC.Model.saldoCuenta('caja'))) + '</span>'
       },
-      {
+      hm ? { lab: 'Ingresos del mes', val: CC.fmt.money(hm.totalIngresos), tono: 'good', nota: '<span>según el estado de resultados</span>' } : {
         lab: 'Cobrado del mes',
         val: CC.fmt.money(r.cobrado),
         tono: r.cobranzaPct >= 0.9 ? 'good' : r.cobranzaPct >= 0.6 ? 'warn' : 'crit',
         nota: '<span>' + esc(CC.fmt.pct(r.cobranzaPct)) + ' de ' + esc(CC.fmt.money(r.esperado)) + ' esperados</span>'
       },
       {
-        lab: 'Por cobrar',
+        lab: 'Por cobrar del mes',
         val: CC.fmt.money(r.porCobrar),
         tono: r.porCobrar > 0 ? 'warn' : 'good',
         nota: '<span>' + r.morosos + ' de ' + r.unidades + ' casas con saldo</span>'
       },
-      {
+      hm ? { lab: 'Resultado del mes', val: CC.fmt.moneySigno(hm.financiero.flujo), tono: hm.financiero.flujo >= 0 ? 'good' : 'crit',
+        nota: '<span>Ingresos menos egresos</span>' } : {
         lab: 'Resultado del mes',
         val: CC.fmt.moneySigno(r.resultado),
         tono: r.resultado >= 0 ? 'good' : 'crit',
         nota: '<span>Cobrado menos egresos pagados</span>'
       }
     ]));
+
+    out.push(CC.HistorialPagos.avisoPanel(p));
 
     /* --- Cobranza pendiente y egresos del mes --- */
     var pendientes = CC.Model.padron(p)
@@ -157,7 +191,7 @@ CC.vistas.panel = {
 
     var cobranza =
       '<div class="panelbox">' +
-      '<div class="panelbox__head"><h3>Quién falta de pagar</h3>' +
+      '<div class="panelbox__head"><h3>Casas con adeudo</h3>' +
       '<a class="btn btn--sm btn--soft" href="#/cobranza">Ver cobranza</a></div>' +
       (pendientes.length
         ? '<div class="tablewrap"><table class="ledger">' +
@@ -168,13 +202,14 @@ CC.vistas.panel = {
               '<td class="r">' + esc(CC.fmt.money(pendientes.slice(6).reduce(function (a, x) { return a + x.situacion.saldo; }, 0))) + '</td><td></td></tr></tfoot>'
             : '') +
           '</table></div>'
-        : '<div class="empty"><strong>Nadie debe nada</strong><p>Todas las casas están al corriente en este periodo.</p></div>') +
+        : '<div class="empty"><strong>Sin adeudos</strong><p>Todas las casas están al corriente en este periodo.</p></div>') +
       '</div>';
 
-    var cats = CC.Model.porCategoria(p);
+    var cats = hm ? hm.fijos.concat(hm.variables, hm.otros).map(function (x) { return { categoria: x.concepto, monto: x.total, presupuesto: 0 }; })
+      .sort(function (a, b) { return b.monto - a.monto; }) : CC.Model.porCategoria(p);
     var egresos =
       '<div class="panelbox">' +
-      '<div class="panelbox__head"><h3>En qué se fue el dinero</h3>' +
+      '<div class="panelbox__head"><h3>Egresos por categoría</h3>' +
       '<a class="btn btn--sm btn--soft" href="#/gastos">Ver egresos</a></div>' +
       '<div class="panelbox__body">' +
       (cats.length
@@ -187,7 +222,7 @@ CC.vistas.panel = {
             };
           })) +
           '<p class="muted" style="font-size:11.5px;margin-top:12px">' +
-          'Total de egresos del mes: <span class="num">' + esc(CC.fmt.money(r.egresos)) + '</span>' +
+          'Total de egresos del mes: <span class="num">' + esc(CC.fmt.money(hm ? hm.totalEgresos : r.egresos)) + '</span>' +
           (r.egresosPendientes > 0
             ? ' · <span style="color:var(--warn)">' + esc(CC.fmt.money(r.egresosPendientes)) + ' sin pagar todavía</span>'
             : '') +
@@ -234,13 +269,6 @@ CC.vistas.panel = {
         '</div>');
     }
 
-    /* --- Historial de 6 meses --- */
-    var serie = CC.Model.serie(p, 6);
-    out.push(
-      '<div class="panelbox">' +
-      '<div class="panelbox__head"><h3>Ingresos contra egresos</h3>' + CC.ui.leyendaSerie() + '</div>' +
-      '<div class="panelbox__body">' + CC.ui.graficaSerie(serie) + '</div>' +
-      '</div>');
 
     /* --- Ultimos avisos --- */
     var avisos = CC.Store.avisos().slice(0, 2);
@@ -258,6 +286,10 @@ CC.vistas.panel = {
             '</div></article>';
         }).join('') + '</div></div>');
     }
+
+    /* --- Gráficas (Mallorca, 21-dic-2026: "diferentes gráficas en el panel, abajo") ---
+       Doce meses hasta el periodo: de CondoVive los de antes de empezar, de aquí los demás. */
+    out.push(graficasPanel(p));
 
     return out.join('');
   },

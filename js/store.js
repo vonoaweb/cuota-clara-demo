@@ -8,7 +8,10 @@
 window.CC = window.CC || {};
 
 CC.Store = (function () {
-  var LLAVE = 'cuotaclara.v1';
+  // Todos los demos viven en el mismo sitio (vonoaweb.github.io) y comparten el
+  // almacén del navegador: un perfil con `llave` guarda lo suyo aparte (la prueba de
+  // un condominio no se mezcla con los demos ni se borra al abrir otro).
+  var LLAVE = 'cuotaclara.v1' + (CC.Perfil && CC.Perfil.llave ? '.' + CC.Perfil.llave : '');
   var estado = null;
   var oyentes = [];
   var driver = null;
@@ -58,6 +61,45 @@ CC.Store = (function () {
 
   var driverPreferido = null;   // el programa de escritorio guarda en un archivo (escritorio.js)
 
+  /**
+   * Mallorca, 14-dic: los conceptos de egreso de su hoja anual. Una sola vez (meta.categoriasPerfil):
+   * agrega las que falten (sin importar acentos ni mayúsculas), les pone el grupo de su hoja a las
+   * que ya estaban, y quita las de ejemplo viejas que no tengan ningún egreso. Lo que ella haya
+   * creado se queda; si después borra una, no vuelve a aparecer.
+   */
+  function ponerCategoriasDelPerfil(e) {
+    var P = window.CC && CC.Perfil;
+    if (!e || !P || !P.categorias || !P.categorias.length) return false;
+    var version = P.semilla || 'perfil';
+    e.meta = e.meta || {};
+    if (e.meta.categoriasPerfil === version) return false;
+    var norm = function (t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+    e.categorias = e.categorias || [];
+    var usadas = {};
+    (e.gastos || []).forEach(function (g) { usadas[norm(g.categoria)] = 1; });
+    (e.recibos || []).forEach(function (r) { usadas[norm(r.categoria)] = 1; });
+    var viejas = {};
+    (P.categoriasViejas || []).forEach(function (n) { viejas[norm(n)] = 1; });
+    e.categorias = e.categorias.filter(function (c) { return !(viejas[norm(c.nombre)] && !usadas[norm(c.nombre)]); });
+    var hay = {};
+    e.categorias.forEach(function (c) { hay[norm(c.nombre)] = c; });
+    P.categorias.forEach(function (x) {
+      var ya = hay[norm(x[0])];
+      if (ya) { ya.grupo = x[3] || ya.grupo; return; }
+      e.categorias.push({ id: nuevoId('cat'), nombre: x[0], presupuesto: 0, proveedor: x[2] || '', grupo: x[3] || 'variable' });
+    });
+    e.meta.categoriasPerfil = version;
+    return true;
+  }
+
+  /** Pone el logo del perfil del condominio si los datos no tienen (undefined = nunca lo tocaron). */
+  function ponerLogoDelPerfil(e) {
+    if (!e || !e.condominio || e.condominio.logo !== undefined) return false;
+    if (!(window.CC && CC.Perfil && CC.Perfil.logo)) return false;
+    e.condominio.logo = CC.Perfil.logo;
+    return true;
+  }
+
   function elegirDriver() {
     if (driverPreferido && driverPreferido.disponible()) return driverPreferido;
     return driverLocal.disponible() ? driverLocal : driverMemoria;
@@ -78,6 +120,7 @@ CC.Store = (function () {
   var envueltas = 0, guardarPendiente = false;
 
   function guardar() {
+    selloHist++;
     if (envueltas) { guardarPendiente = true; return; }
     estado.meta.actualizado = new Date().toISOString();
     driver.escribir(estado);
@@ -103,7 +146,13 @@ CC.Store = (function () {
     if (!Array.isArray(d.amenidades)) d.amenidades = [];
     if (!Array.isArray(d.reservas)) d.reservas = [];
     if (!Array.isArray(d.visitas)) d.visitas = [];
+    if (!Array.isArray(d.tickets)) d.tickets = [];
+    if (!Array.isArray(d.facturas)) d.facturas = [];
     if (!Array.isArray(d.traspasos)) d.traspasos = [];
+    if (!Array.isArray(d.cheques)) d.cheques = [];
+    if (!Array.isArray(d.ajustesHist)) d.ajustesHist = [];
+    if (!Array.isArray(d.adjuntos)) d.adjuntos = [];
+    if (!Array.isArray(d.enviosEC)) d.enviosEC = [];
     if (!Array.isArray(d.ingresos)) d.ingresos = [];
     if (!Array.isArray(d.proveedores)) d.proveedores = [];
     if (!Array.isArray(d.arqueos)) d.arqueos = [];
@@ -115,6 +164,7 @@ CC.Store = (function () {
     if (typeof d.meta.folioRecibo !== 'number') d.meta.folioRecibo = d.recibos.length;
     if (typeof d.meta.folioCaja !== 'number') d.meta.folioCaja = d.cajaChica.length;
     if (typeof d.meta.folioConvenio !== 'number') d.meta.folioConvenio = d.convenios.length;
+    if (typeof d.meta.folioTicket !== 'number') d.meta.folioTicket = d.tickets.reduce(function (m, t) { return Math.max(m, Number(t.folio) || 0); }, 0);
 
     // Cada pago lleva folio para su recibo. A los pagos de antes se les pone
     // en orden de fecha, para que el folio siga la cronología.
@@ -150,6 +200,16 @@ CC.Store = (function () {
       });
       d.meta.folioEgreso = fe;
     }
+    // Desde la 1.1.18 un cheque es un egreso desde que se gira: los que estaban sin cobrar pasan a serlo,
+    // con su fecha. Los ya cobrados tenían su egreso; solo se les anota el estado. Los cancelados se quedan.
+    if (d.cheques.some(function (c) { return !c.cancelado; })) {
+      d.cheques.slice().sort(porFecha).forEach(function (c) {
+        if (c.cancelado) return;
+        var g = c.gastoId ? buscar(d.gastos, c.gastoId) : null;
+        if (g) { g.chequeEstado = 'pagado'; g.chequeCobrado = c.cobrado || g.fecha; } else chequeAEgreso(d, c);
+      });
+      d.cheques = d.cheques.filter(function (c) { return c.cancelado; });
+    }
     if (typeof d.meta.folioIngreso !== 'number') d.meta.folioIngreso = d.ingresos.length;
     if (typeof d.meta.folioTraspaso !== 'number') d.meta.folioTraspaso = d.traspasos.length;
 
@@ -172,6 +232,76 @@ CC.Store = (function () {
       if (u.calle === undefined) u.calle = u.torre || '';
     });
     return d;
+  }
+
+  function chequeAEgreso(d, c) {
+    d.meta.folioEgreso = (d.meta.folioEgreso || 0) + 1;
+    d.gastos.push({ id: nuevoId('gas'), folioE: d.meta.folioEgreso, periodo: String(c.fecha).slice(0, 7), fecha: c.fecha, fechaPago: c.fecha, concepto: c.concepto || 'Cheque', categoria: c.categoria || 'Otros gastos',
+      proveedor: c.beneficiario || '', autorizo: c.autorizo || (d.condominio && d.condominio.administrador) || 'Administración', monto: Number(c.monto) || 0, metodo: 'Cheque', cuenta: c.cuenta || 'banco',
+      referencia: c.numero || '', estado: 'pagado', chequeEstado: 'girado', chequeCobrado: '', nota: '', recibo: false, identificacion: '', fotoId: c.fotoId || null, registrado: c.registrado || new Date().toISOString() });
+    var n = String(c.beneficiario || '').trim();
+    if (n && !(d.proveedores || []).some(function (p) { return p.toLowerCase() === n.toLowerCase(); })) d.proveedores.push(n);
+  }
+
+  /* ---------- Correcciones al histórico ----------
+   * Lo que vino del sistema anterior se guarda siempre como llegó. Lo que se corrige o elimina se anota aparte
+   * (estado.ajustesHist) y estas vistas lo aplican al leer: el renglón, los conceptos de su mes, los saldos de ese
+   * mes y los siguientes, y el saldo con que empezó cada cuenta. Así todo sigue cuadrando, se puede restaurar, y
+   * volver a traer los archivos no revive lo eliminado.
+   */
+  function claveHist(x) { return [x.fecha, x.folio || '', x.casa || '', Number(x.monto) || 0, x.concepto || ''].join('|'); }
+  var vistaH = null;
+  function vistaHist() {
+    var aj = estado.ajustesHist || [];
+    if (!aj.length || !estado.movsCV) return null;
+    if (vistaH && vistaH.mv0 === estado.movsCV && vistaH.h0 === estado.historial && vistaH.aj0 === aj && vistaH.sello === selloHist) return vistaH;
+    var r2 = function (n) { return Math.round(n * 100) / 100; };
+    var mv = Object.assign({}, estado.movsCV), h = estado.historial ? JSON.parse(JSON.stringify(estado.historial)) : null, cuentas = {}, inicio = (estado.condominio || {}).inicio || '9999-99';
+    var grupo = {};
+    (estado.categorias || []).forEach(function (c) { grupo[String(c.nombre).toLowerCase()] = { fijo: 'fijos', variable: 'variables' }[c.grupo] || 'otros'; });
+    var sumar = function (o, nombre, n) {
+      var k = Object.keys(o).filter(function (x) { return x.toLowerCase() === nombre.toLowerCase(); })[0] || nombre;
+      o[k] = r2((o[k] || 0) + n);
+    };
+    var mover = function (tipo, x, signo) {
+      var per = String(x.fecha).slice(0, 7), monto = (Number(x.monto) || 0) * signo, d = tipo === 'ing' ? monto : -monto, cta = x.cuenta || 'banco';
+      if (per >= inicio) return;
+      cuentas[cta] = r2((cuentas[cta] || 0) + d);
+      if (!h || !h.meses) return;
+      var m = h.meses[per];
+      if (m && tipo === 'ing') CC.Model.desglosarIngreso(x.concepto, x.monto).forEach(function (k) { m.ingresos = m.ingresos || {}; sumar(m.ingresos, k.concepto, k.monto * signo); });
+      else if (m) {
+        var cat = x.categoria || 'Otros gastos', g = ['fijos', 'variables', 'otros'].filter(function (z) { return Object.keys(m[z] || {}).some(function (k) { return k.toLowerCase() === cat.toLowerCase(); }); })[0] || grupo[cat.toLowerCase()] || 'otros';
+        m[g] = m[g] || {}; sumar(m[g], cat, monto);
+      }
+      Object.keys(h.meses).forEach(function (p) {
+        var z = h.meses[p], hay = function (k) { return z[k] !== null && z[k] !== undefined; };
+        if (p > per && hay('inicial')) z.inicial = r2(Number(z.inicial) + d);
+        if (p >= per && hay('final')) z.final = r2(Number(z.final) + d);
+      });
+      if (h.anios && h.anios[per.slice(0, 4)]) { var t = h.anios[per.slice(0, 4)], kt = tipo === 'ing' ? 'totalIngresos' : 'totalEgresos'; t[kt] = r2((Number(t[kt]) || 0) + monto); }
+    };
+    [['ing', 'ingresos'], ['egr', 'egresos']].forEach(function (t) {
+      var de = {};
+      aj.forEach(function (a) { if (a.tipo === t[0]) de[a.clave] = a; });
+      if (!Object.keys(de).length) return;
+      var out = [];
+      (estado.movsCV[t[1]] || []).forEach(function (x) {
+        var a = de[claveHist(x)];
+        if (!a) { out.push(x); return; }
+        delete de[a.clave];
+        mover(t[0], x, -1);
+        if (a.nuevo) { mover(t[0], a.nuevo, 1); out.push(Object.assign({}, x, a.nuevo, { ajuste: a.id })); }
+      });
+      mv[t[1]] = out;
+    });
+    vistaH = { mv0: estado.movsCV, h0: estado.historial, aj0: aj, sello: selloHist, mv: mv, h: h, cuentas: cuentas };
+    return vistaH;
+  }
+  var selloHist = 0;   // sube en cada guardado: lo que se leyó antes ya no sirve
+  function conAjuste(c) {
+    var v = c && vistaHist(), d = v && v.cuentas[c.id];
+    return d ? Object.assign({}, c, { saldoInicial: Math.round(((Number(c.saldoInicial) || 0) + d) * 100) / 100 }) : c;
   }
 
   function porFecha(a, b) {
@@ -256,7 +386,8 @@ CC.Store = (function () {
   var ingresoDe = function (id) { return buscar(estado.ingresos, id) || {}; };
   var camposCorregidos = function (o) {
     var h = (o && o.historial) || [];
-    return h.length ? Object.keys(h[h.length - 1].antes).join(', ') : '';
+    var N = { unidadId: 'casa', aplica: 'meses que cubre', metodo: 'forma de pago', periodo: 'mes', fecha: 'fecha', monto: 'monto', cuenta: 'cuenta', referencia: 'referencia', nota: 'nota' };
+    return h.length ? Object.keys(h[h.length - 1].antes).map(function (k) { return N[k] || k; }).join(', ') : '';
   };
 
   /*
@@ -267,8 +398,12 @@ CC.Store = (function () {
   var REGLAS = {
     agregarPago: { nuevo: true, mes: function (p) { return [PER(p.fecha), p.periodo]; },
       nota: function (r) { return ['Registró el pago ' + F4('P-', r.folio), CASA(r.unidadId) + ' · ' + MONEDA(r.monto) + ' · ' + (r.metodo || '')]; } },
+    editarPago: { mes: function (id, c) { var p = pagoDe(id); return [PER(p.fecha), p.periodo, c && PER(c.fecha), c && c.periodo]; },
+      nota: function (r) { return r ? ['Corrigió el pago ' + F4('P-', r.folio), CASA(r.unidadId) + ' · cambió: ' + (camposCorregidos(r) || '—')] : null; } },
     cancelarPago: { mes: function (id) { var p = pagoDe(id); return [PER(p.fecha), p.periodo]; },
       nota: function (r, id, motivo) { var p = pagoDe(id); return ['Canceló el pago ' + F4('P-', p.folio), CASA(p.unidadId) + ' · ' + MONEDA(p.monto) + ' · motivo: ' + (motivo || '—')]; } },
+    reactivarPago: { mes: function (id) { var p = pagoDe(id); return [PER(p.fecha), p.periodo]; },
+      nota: function (r) { return r ? ['Restauró el pago ' + F4('P-', r.folio), CASA(r.unidadId) + ' · ' + MONEDA(r.monto)] : null; } },
     agregarCargo: { nuevo: true, mes: function (c) { return [c.periodo]; },
       nota: function (r) { return ['Cargó ' + (r.concepto || 'un cargo'), CASA(r.unidadId) + ' · ' + MONEDA(r.monto)]; } },
     agregarCargos: { mes: function (l) { return l.map(function (c) { return c.periodo; }); },
@@ -287,6 +422,21 @@ CC.Store = (function () {
       nota: function (r, id, motivo) { var g = gastoDe(id); return ['Canceló el egreso ' + F4('E-', g.folioE), g.concepto + ' · ' + MONEDA(g.monto) + ' · motivo: ' + (motivo || '—')]; } },
     revisarGastos: { rol: 'comite',
       nota: function (r, ids) { return ['Revisó ' + ids.length + (ids.length === 1 ? ' egreso' : ' egresos'), ids.map(function (id) { return F4('E-', gastoDe(id).folioE); }).join(', ')]; } },
+    estadoCheque: { nota: function (r, id, e) { return r ? [e === 'girado' ? 'Regresó un cheque a girado' : 'Marcó pagado un cheque', r.concepto + ' · ' + MONEDA(r.monto) + ' · egreso ' + F4('E-', r.folioE)] : null; } },
+    ajustarHistorico: { mes: function (tipo, antes, nuevo) { return [PER(antes.fecha), nuevo && PER(nuevo.fecha)]; },
+      nota: function (r, tipo, antes, nuevo, motivo) {
+        return [(nuevo ? 'Corrigió ' : 'Eliminó ') + (tipo === 'ing' ? 'un ingreso' : 'un egreso') + ' del histórico', 'folio ' + (antes.folio || 's/f') + ' del ' + CC.fmt.fechaCorta(antes.fecha) + ' · ' + MONEDA(antes.monto) +
+          (nuevo && Math.abs(nuevo.monto - antes.monto) > 0.004 ? ' → ' + MONEDA(nuevo.monto) : '') + ' · motivo: ' + motivo];
+      } },
+    agregarAdjuntos: { nota: function (r) { return [r.length === 1 ? 'Adjuntó un archivo' : 'Adjuntó ' + r.length + ' archivos', r.map(function (a) { return a.nombre; }).join(', ') + ' · ' + r[0].de.texto]; } },
+    borrarAdjunto: { nota: function (r) { return r ? ['Quitó un archivo adjunto', r.nombre + ' · ' + r.de.texto] : null; } },
+    anotarEnvioEstado: { nota: function (r) {
+      var u = r[0].unidadId && buscar(estado.unidades, r[0].unidadId);
+      return [r[0].tipo === 'financiero' ? 'Mandó el estado financiero' : 'Mandó el estado de cuenta', (u ? 'casa ' + u.clave : r.length === 1 ? r[0].nombre || '' : r.length + ' personas') + ' · por ' + (r[0].medio === 'wa' ? 'WhatsApp' : 'correo')];
+    } },
+    restaurarHistorico: { mes: function (id) { var a = buscar(estado.ajustesHist, id); return a ? [PER(a.antes.fecha), a.nuevo && PER(a.nuevo.fecha)] : []; },
+      nota: function (r) { return r ? ['Restauró un movimiento del histórico', 'folio ' + (r.antes.folio || 's/f') + ' · ' + MONEDA(r.antes.monto)] : null; } },
+    ponerChequesCondoVive: { nota: function (n) { return n ? ['Trajo los cheques en circulación', n + (n === 1 ? ' cheque' : ' cheques')] : null; } },
     agregarTraspaso: { nuevo: true, mes: function (t) { return [PER(t.fecha)]; },
       nota: function (r) { return ['Registró el traspaso ' + F4('T-', r.folio), MONEDA(r.monto)]; } },
     editarTraspaso: { mes: function (id, c) { return [PER(traspasoDe(id).fecha), c && PER(c.fecha)]; },
@@ -295,6 +445,8 @@ CC.Store = (function () {
       nota: function (r, id, motivo) { var t = traspasoDe(id); return ['Canceló el traspaso ' + F4('T-', t.folio), MONEDA(t.monto) + ' · motivo: ' + (motivo || '—')]; } },
     agregarIngreso: { nuevo: true, mes: function (i) { return [PER(i.fecha)]; },
       nota: function (r) { return ['Registró el ingreso ' + F4('I-', r.folio), r.concepto + ' · ' + MONEDA(r.monto)]; } },
+    editarIngreso: { mes: function (id, c) { return [PER(ingresoDe(id).fecha), c && PER(c.fecha)]; },
+      nota: function (r) { return r ? ['Corrigió el ingreso ' + F4('I-', r.folio), 'cambió: ' + (camposCorregidos(r) || '—')] : null; } },
     cancelarIngreso: { mes: function (id) { return [PER(ingresoDe(id).fecha)]; },
       nota: function (r, id, motivo) { var i = ingresoDe(id); return ['Canceló el ingreso ' + F4('I-', i.folio), (i.concepto || '') + ' · ' + MONEDA(i.monto) + ' · motivo: ' + (motivo || '—')]; } },
     agregarArqueo: { nuevo: true,
@@ -303,18 +455,54 @@ CC.Store = (function () {
       nota: function (r) { return r ? ['Cambió los datos de la cuenta ' + r.nombre, 'saldo inicial ' + MONEDA(r.saldoInicial)] : null; } },
     agregarUnidad: { nuevo: true, nota: function (r) { return ['Dio de alta la casa ' + r.clave, r.propietario || '']; } },
     actualizarUnidad: { nota: function (r, id, c) { return r ? ['Cambió los datos de la casa ' + r.clave, Object.keys(c || {}).join(', ')] : null; } },
-    borrarUnidad: { mes: function (id) { return estado.cargos.filter(function (c) { return c.unidadId === id; }).map(function (c) { return c.periodo; }); },
+    borrarUnidad: {
+      mes: function (id) {
+        return estado.cargos.filter(function (c) { return c.unidadId === id; }).map(function (c) { return c.periodo; })
+          .concat(estado.pagos.filter(function (p) { return p.unidadId === id; }).map(function (p) { return p.periodo; }))
+          .concat(estado.pagos.filter(function (p) { return p.unidadId === id; }).map(function (p) { return PER(p.fecha); }));
+      },
       antes: function (id) {
         var u = buscar(estado.unidades, id) || {};
         var debia = estado.cargos.filter(function (c) { return c.unidadId === id; })
           .reduce(function (a, c) { return a + (Number(c.monto) || 0); }, 0);
-        return { clave: u.clave, propietario: u.propietario, debia: debia };
+        var pgs = estado.pagos.filter(function (p) { return p.unidadId === id; });
+        var pagado = pgs.filter(function (p) { return !p.cancelado; }).reduce(function (a, p) { return a + (Number(p.monto) || 0); }, 0);
+        var facs = (estado.facturas || []).filter(function (f) { return f.unidadId === id || (u.clave && String(f.casa || '') === String(u.clave)); }).length;
+        return { clave: u.clave, propietario: u.propietario, debia: debia, nPagos: pgs.length, pagado: pagado, nFacturas: facs };
       },
       nota: function (r, id, antes) {
-        return r ? ['Eliminó la casa ' + antes.clave, (antes.propietario || 'sin propietario') +
-          (antes.debia > 0.005 ? ' · se borraron sus cargos por ' + MONEDA(antes.debia) : '')] : null;
-      } },
+        if (!r) return null;
+        var extra = [];
+        if (antes.debia > 0.005) extra.push('cargos ' + MONEDA(antes.debia));
+        if (antes.nPagos) extra.push(antes.nPagos + (antes.nPagos === 1 ? ' pago' : ' pagos') + ' (' + MONEDA(antes.pagado) + ')');
+        if (antes.nFacturas) extra.push(antes.nFacturas + (antes.nFacturas === 1 ? ' factura' : ' facturas'));
+        return ['Eliminó la casa ' + antes.clave, (antes.propietario || 'sin propietario') +
+          (extra.length ? ' · se borraron: ' + extra.join(', ') : '')];
+      }
+    },
     agregarUnidades: { nota: function (n, l) { return ['Dio de alta ' + n + (n === 1 ? ' casa' : ' casas'), l.length ? 'de la ' + l[0].clave + ' a la ' + l[l.length - 1].clave : '']; } },
+    ponerCuentasCondoVive: { nota: function (n) { return ['Trajo los saldos de apertura de las cuentas', n + (n === 1 ? ' traspaso' : ' traspasos') + ' entre cuentas']; } },
+    ponerMovimientosCondoVive: { nota: function (n, m) { return ['Trajo los movimientos de CondoVive', (m.ingresos || []).length + ' pagos y ' + (m.egresos || []).length + ' egresos para consultar']; } },
+    ponerAdeudosCondoVive: { nota: function (n, l) {
+      var t = l.reduce(function (a, c) { return a + (Number(c.monto) || 0); }, 0);
+      return ['Trajo los adeudos de CondoVive', n + ' cargos por ' + MONEDA(t)]; } },
+    ponerAdelantosCondoVive: { nota: function (n) { return n ? ['Trajo los pagos adelantados de CondoVive', n + (n === 1 ? ' recibo' : ' recibos') + ' de meses ya pagados'] : null; } },
+    agregarCuenta: { candadoInicial: true, nota: function (c) { return c ? ['Dio de alta la cuenta ' + c.nombre, 'saldo inicial ' + MONEDA(c.saldoInicial)] : null; } },
+    guardarProveedor: { nota: function (r, antes, nombre) { return [(antes ? 'Cambió los datos del proveedor ' : 'Dio de alta al proveedor ') + nombre, r.rfc || '']; } },
+    bajaProveedor: { nota: function (r, nombre, baja) { return [(baja ? 'Dio de baja al proveedor ' : 'Volvió a activar al proveedor ') + nombre, '']; } },
+    ponerProveedores: { nota: function (n) { return ['Trajo el catálogo de proveedores de CondoVive', n + ' proveedores']; } },
+    agregarTicket: { nuevo: true, nota: function (r) { return ['Anotó el reporte ' + F4('R-', r.folio), CASA(r.unidadId) + ' · ' + (r.categoria || '') ]; } },
+    actualizarTicket: { nota: function (r, id, c, nota) {
+      if (!r) return null;
+      var NOM = { activo: 'activo', pendiente: 'en proceso', resuelto: 'resuelto', cancelado: 'cancelado' };
+      return [(c && c.estado ? 'Marcó ' + (NOM[c.estado] || c.estado) + ' el reporte ' : 'Siguió el reporte ') + F4('R-', r.folio), CASA(r.unidadId) + (nota ? ' · ' + nota : '')];
+    } },
+    ponerTicketsCondoVive: { nota: function (n) { return n ? ['Trajo los reportes (tickets) de CondoVive', n + (n === 1 ? ' reporte' : ' reportes')] : null; } },
+    ponerFacturasCondoVive: { nota: function (n) { return n ? ['Trajo las facturas por casa', n + (n === 1 ? ' factura' : ' facturas')] : null; } },
+    agregarFactura: { nuevo: true, nota: function (r) { return ['Registró una factura', (r.casa ? 'casa ' + r.casa + ' · ' : '') + (r.recibo ? 'recibo ' + r.recibo + ' · ' : '') + MONEDA(r.monto)]; } },
+    actualizarFactura: { nota: function (r) { return r ? ['Actualizó el estatus de una factura', (r.casa ? 'casa ' + r.casa + ' · ' : '') + (r.recibo || '') + ' · ' + (r.estatus || '')] : null; } },
+    ponerCobranzaCondoVive: { nota: function (n, l) { return ['Trajo el resumen de cobranza de CondoVive', l.map(function (x) { return x.concepto + ' ' + x.anio; }).join(', ')]; } },
+    ponerHistorial: { nota: function (n, h) { return h ? ['Trajo el estado de resultados de CondoVive', n + (n === 1 ? ' mes' : ' meses') + (h.anio ? ' de ' + h.anio : '')] : ['Quitó el historial de CondoVive', '']; } },
     actualizarUnidades: { nota: function (n) { return n ? ['Llenó el padrón', n + (n === 1 ? ' casa' : ' casas') + ' con cambios'] : null; } },
     ponerSaldosAnteriores: { candadoInicial: true, mes: function (l) { return l.map(function (c) { return c.periodo; }); },
       antes: function () { return estado.cargos.filter(function (c) { return c.tipo === 'inicial'; }); },
@@ -443,7 +631,10 @@ CC.Store = (function () {
       }
 
       estado = usar || migrar(produccion ? CC.Seed.vacio(CC.Seed.condominioInicial()) : CC.Seed.construir());
-      if (!usar) driver.escribir(estado);
+      // El logo que viene en su perfil (Mallorca, 14-dic), si nunca han puesto ni quitado uno
+      var conLogo = ponerLogoDelPerfil(estado);
+      var conCategorias = produccion && ponerCategoriasDelPerfil(estado);
+      if (!usar || conLogo || conCategorias) driver.escribir(estado);
       return estado;
     },
     usarDriver: function (d) {
@@ -467,6 +658,82 @@ CC.Store = (function () {
     gastos: function () { return estado.gastos; },
     avisos: function () { return estado.avisos; },
     categorias: function () { return estado.categorias; },
+    /** Lo de los meses de antes de usar el programa, como lo dio el estado de resultados anual de CondoVive. */
+    historial: function () { var v = vistaHist(); return v ? v.h : estado.historial || null; },
+    /** Los pagos y egresos de CondoVive, renglón por renglón, para consultar (no mueven saldos). */
+    movimientosCondoVive: function () { var v = vistaHist(); return v ? v.mv : estado.movsCV || null; },
+    /** Traspasos entre cuentas y con cuánto abrió cada una, de los archivos "Cuenta Banco" y "Cuenta Caja Chica". */
+    ponerCuentasCondoVive: function (d) {
+      var mv = estado.movsCV || { ingresos: [], egresos: [] };
+      if (d.traspasos) mv.traspasos = d.traspasos;
+      mv.saldos = Object.assign({}, mv.saldos, d.saldos);
+      estado.movsCV = mv;
+      guardar();
+      return (d.traspasos || []).length;
+    },
+    ponerMovimientosCondoVive: function (m) {
+      var actual = estado.movsCV || { ingresos: [], egresos: [] };
+      if (m.ingresos && m.ingresos.length) actual.ingresos = m.ingresos;
+      if (m.egresos && m.egresos.length) actual.egresos = m.egresos;
+      actual.traido = new Date().toISOString();
+      estado.movsCV = actual;
+      estado.meta.demo = false;
+      guardar();
+      return (m.ingresos || []).length + (m.egresos || []).length;
+    },
+    /**
+     * Lo que debe cada casa según "Morosos histórico" de CondoVive, concepto por concepto. Reemplaza lo que
+     * se haya traído antes de CondoVive (y el "saldo anterior" en un solo monto, para no contarlo dos veces).
+     */
+    ponerAdeudosCondoVive: function (cargos) {
+      estado.cargos = estado.cargos.filter(function (c) { return !(c.origen === 'condovive' && !c.pagadoEnCV) && c.tipo !== 'inicial'; });
+      cargos.forEach(function (c) { c.id = nuevoId('car'); c.origen = 'condovive'; estado.cargos.push(c); });
+      estado.meta.demo = false;
+      guardar();
+      return cargos.length;
+    },
+    /** Meses pagados por adelantado en CondoVive: el cargo del mes y su pago (con el folio de CondoVive). */
+    ponerAdelantosCondoVive: function (lista) {
+      var ya = {};
+      estado.pagos.forEach(function (p) { if (p.folioCV) ya[p.folioCV] = 1; });
+      var n = 0;
+      lista.forEach(function (x) {
+        if (ya[x.pago.folioCV]) return;
+        (x.cargos || []).forEach(function (c) { c.id = nuevoId('car'); c.origen = 'condovive'; c.pagadoEnCV = true; estado.cargos.push(c); });
+        var p = x.pago; p.id = nuevoId('pag');
+        estado.meta.folioPago = (estado.meta.folioPago || 0) + 1;
+        p.folio = estado.meta.folioPago; p.registrado = new Date().toISOString(); p.origen = 'condovive';
+        estado.pagos.push(p);
+        n++;
+      });
+      if (n) { estado.meta.demo = false; guardar(); }
+      return n;
+    },
+    /** El "Resumen de cobranza" de CondoVive: { concepto: { año: { casas: { clave: [12 meses] }, cargos, morosos, ingresos } } }. */
+    cobranzaCondoVive: function () { return estado.cobranzaCV || {}; },
+    ponerCobranzaCondoVive: function (lista) {
+      estado.cobranzaCV = estado.cobranzaCV || {};
+      lista.forEach(function (x) {
+        estado.cobranzaCV[x.concepto] = estado.cobranzaCV[x.concepto] || {};
+        estado.cobranzaCV[x.concepto][x.anio] = { casas: x.casas, cargos: x.cargos, morosos: x.morosos, ingresos: x.ingresos };
+      });
+      guardar();
+      return lista.length;
+    },
+    /** Junta un año de CondoVive con los que ya estaban (si se vuelve a subir el mismo año, se reemplaza). */
+    ponerHistorial: function (h) {
+      var actual = estado.historial || { meses: {}, anios: {} };
+      actual.anios = actual.anios || {};
+      if (h && h.anio) {
+        Object.keys(actual.meses).forEach(function (per) { if (per.slice(0, 4) === String(h.anio)) delete actual.meses[per]; });
+        Object.keys(h.meses || {}).forEach(function (per) { actual.meses[per] = h.meses[per]; });
+        actual.anios[h.anio] = { totalIngresos: h.totalIngresos, totalEgresos: h.totalEgresos, errores: h.errores || [], fuente: h.fuente, traido: h.traido };
+      }
+      estado.historial = actual;
+      estado.meta.demo = false;
+      guardar();
+      return h ? Object.keys(h.meses || {}).length : 0;
+    },
     recibos: function () { return estado.recibos || []; },
     notas: function () { return estado.notas || []; },
     difusiones: function () { return estado.difusiones || []; },
@@ -475,8 +742,62 @@ CC.Store = (function () {
     convenios: function () { return estado.convenios || []; },
     avisosAdeudo: function () { return estado.avisosAdeudo || []; },
     cajaChica: function () { return estado.cajaChica || []; },
-    cuentas: function () { return estado.cuentas || []; },
-    cuenta: function (id) { return buscar(estado.cuentas, id); },
+    /** El saldo inicial ya trae lo que se corrigió o eliminó del histórico. */
+    cuentas: function () { return vistaHist() ? (estado.cuentas || []).map(conAjuste) : estado.cuentas || []; },
+    cuenta: function (id) { return conAjuste(buscar(estado.cuentas, id)); },
+    /** El saldo inicial como se capturó: es el que se edita. */
+    saldoBase: function (id) { var c = buscar(estado.cuentas, id); return c ? Number(c.saldoInicial) || 0 : 0; },
+    /** Otra cuenta además de banco y caja (Mallorca: "Inversión Enlace Negocios"). */
+    agregarCuenta: function (nombre, saldoInicial) {
+      nombre = String(nombre || '').trim();
+      if (!nombre) return null;
+      var ya = (estado.cuentas || []).filter(function (c) { return c.nombre.toLowerCase() === nombre.toLowerCase(); })[0];
+      if (ya) { ya.saldoInicial = Number(saldoInicial) || 0; guardar(); return ya; }
+      var c = { id: nuevoId('cta'), nombre: nombre, saldoInicial: Number(saldoInicial) || 0 };
+      estado.cuentas.push(c);
+      guardar();
+      return c;
+    },
+    /** Datos de cada proveedor (RFC, razón social, banco…) del catálogo de CondoVive. */
+    datosProveedores: function () { return estado.proveedoresDatos || {}; },
+    /** Los datos de un proveedor, aunque el nombre venga con otras mayúsculas; {} si solo se tiene el nombre. */
+    proveedor: function (nombre) {
+      var d = estado.proveedoresDatos || {}, n = String(nombre || '').trim().toLowerCase();
+      if (d[nombre]) return d[nombre];
+      var k = Object.keys(d).filter(function (x) { return x.trim().toLowerCase() === n; })[0];
+      return k ? d[k] : {};
+    },
+    /** Alta (antes = null) o cambio de datos. El nombre solo cambia si todavía no tiene egresos (lo cuida la pantalla). */
+    guardarProveedor: function (antes, nombre, datos) {
+      var d = estado.proveedoresDatos = estado.proveedoresDatos || {};
+      var previo = antes ? this.proveedor(antes) : {};
+      if (antes) {
+        Object.keys(d).forEach(function (k) { if (d[k] === previo) delete d[k]; });
+        if (antes !== nombre) estado.proveedores = estado.proveedores.map(function (p) { return p === antes ? nombre : p; });
+      }
+      this._anotarProveedor(nombre);
+      d[nombre] = Object.assign({}, previo, datos, { nombre: nombre });
+      estado.meta.demo = false;
+      guardar();
+      return d[nombre];
+    },
+    /** De baja: no sale al capturar egresos, pero sus pagos y sus datos se quedan. */
+    bajaProveedor: function (nombre, baja) {
+      var d = estado.proveedoresDatos = estado.proveedoresDatos || {}, x = this.proveedor(nombre);
+      if (!x.nombre) d[nombre] = x = { nombre: nombre };
+      x.baja = !!baja;
+      estado.meta.demo = false;
+      guardar();
+      return x;
+    },
+    ponerProveedores: function (lista) {
+      estado.proveedoresDatos = estado.proveedoresDatos || {};
+      var self = this;
+      // lo que se haya capturado aquí (teléfono, banco, baja) no se pierde al volver a traer el catálogo
+      lista.forEach(function (p) { self._anotarProveedor(p.nombre); estado.proveedoresDatos[p.nombre] = Object.assign({}, self.proveedor(p.nombre), p); });
+      guardar();
+      return lista.length;
+    },
     traspasos: function () { return estado.traspasos || []; },
     traspaso: function (id) { return buscar(estado.traspasos, id); },
     ingresos: function () { return estado.ingresos || []; },
@@ -493,6 +814,51 @@ CC.Store = (function () {
     },
     reservas: function () { return estado.reservas || []; },
     visitas: function () { return estado.visitas || []; },
+    tickets: function () { return estado.tickets || []; },
+    ticket: function (id) { return (estado.tickets || []).filter(function (t) { return t.id === id; })[0] || null; },
+    facturas: function () { return estado.facturas || []; },
+    factura: function (id) { return buscar(estado.facturas, id); },
+    facturasDe: function (casaClave, unidadId) {
+      var cl = casaClave !== undefined && casaClave !== null ? String(casaClave) : '';
+      return (estado.facturas || []).filter(function (f) {
+        return (unidadId && f.unidadId === unidadId) || (cl && String(f.casa || '') === cl);
+      });
+    },
+    ponerFacturasCondoVive: function (lista) {
+      estado.facturas = (estado.facturas || []).filter(function (f) { return f.origen !== 'condovive'; });
+      var vistos = {};
+      estado.facturas.forEach(function (f) { if (f.cvId) vistos[f.cvId] = 1; });
+      var n = 0;
+      (lista || []).forEach(function (x) {
+        var cvId = x.cvId || x.id || '';
+        if (cvId && vistos[cvId]) return;
+        if (cvId) vistos[cvId] = 1;
+        estado.facturas.push(Object.assign({}, x, {
+          id: nuevoId('fac'),
+          cvId: cvId,
+          origen: 'condovive'
+        }));
+        n++;
+      });
+      estado.meta.demo = false;
+      guardar();
+      return n;
+    },
+    agregarFactura: function (f) {
+      estado.facturas = estado.facturas || [];
+      f.id = nuevoId('fac');
+      f.registrado = new Date().toISOString();
+      estado.facturas.push(f);
+      estado.meta.demo = false;
+      guardar();
+      return f;
+    },
+    actualizarFactura: function (id, cambios) {
+      var f = buscar(estado.facturas, id);
+      if (!f) return null;
+      if (cambiarConHistorial(f, cambios)) { estado.meta.demo = false; guardar(); }
+      return f;
+    },
     esDemo: function () { return !!estado.meta.demo; },
 
     unidad: function (id) {
@@ -522,6 +888,16 @@ CC.Store = (function () {
       return p;
     },
     /**
+     * Corregir un pago (Mallorca, 13-nov: "me equivoco y pongo efectivo en vez de banco").
+     * El folio no cambia y lo que tenía antes queda en su historial y en la bitácora.
+     */
+    editarPago: function (id, cambios) {
+      var p = buscar(estado.pagos, id);
+      if (!p || p.cancelado) return null;
+      if (cambiarConHistorial(p, cambios)) { estado.meta.demo = false; guardar(); return p; }
+      return null;
+    },
+    /**
      * Un pago no se borra: se cancela con su motivo. El folio sigue a la vista
      * para que no falte ninguno y el saldo de la casa se recalcula.
      */
@@ -533,6 +909,14 @@ CC.Store = (function () {
       guardar();
     },
 
+    /** Un pago cancelado vuelve a contar (se restauró su recibo en el histórico). */
+    reactivarPago: function (id) {
+      var p = buscar(estado.pagos, id);
+      if (!p || !p.cancelado) return null;
+      cambiarConHistorial(p, { cancelado: false, motivoCancelacion: '', canceladoEl: '' });
+      guardar();
+      return p;
+    },
     agregarCargo: function (c) {
       c.id = nuevoId('car');
       estado.cargos.push(c);
@@ -709,23 +1093,58 @@ CC.Store = (function () {
       return u;
     },
     /**
-     * Solo se borra una casa sin pagos ni convenios (llevan folio y no puede faltar
-     * ninguno). Si tiene cargos, solo la borra el comité: borrarla borra lo que debe.
+     * Borra una casa. Por defecto no deja borrar si tiene pagos o convenios con folio.
+     * Con `forzar === true` (casa de prueba, p. ej. Casa 106): borra la casa junto con TODOS sus
+     * cargos, pagos, convenios, facturas, ingresos, reportes, reservas, visitas, avisos y notas
+     * para que no altere ningún reporte ni saldo, y ajusta los contadores de folio al máximo vigente.
      */
-    borrarUnidad: function (id) {
-      if (estado.pagos.some(function (p) { return p.unidadId === id; })) return false;
-      if ((estado.convenios || []).some(function (c) { return c.unidadId === id; })) {
-        throw Bloqueo('Esta casa tiene un convenio con folio; no se puede eliminar.');
+    /** ¿Es una casa de verdad, con pagos, facturas o adeudos de antes de empezar con el programa? */
+    casaConHistoria: function (id) {
+      var u = buscar(estado.unidades, id), clave = u ? String(u.clave || '') : '';
+      if (!clave) return false;
+      var mv = estado.movsCV || {};
+      return (mv.ingresos || []).some(function (x) { return String(x.casa || '') === clave; }) ||
+        (estado.facturas || []).some(function (f) { return f.origen === 'condovive' && (f.unidadId === id || String(f.casa || '') === clave); }) ||
+        estado.cargos.some(function (c) { return c.unidadId === id && c.origen === 'condovive'; });
+    },
+    /** Folios de casas de prueba eliminadas: el número queda ocupado y a la vista, nunca se vuelve a usar. */
+    foliosBaja: function () { return estado.foliosBaja || []; },
+    borrarUnidad: function (id, forzar) {
+      var uObj = buscar(estado.unidades, id);
+      if (!uObj) return false;
+      var tienePagos = estado.pagos.some(function (p) { return p.unidadId === id; });
+      var tieneConv = (estado.convenios || []).some(function (c) { return c.unidadId === id; });
+      if (!forzar) {
+        if (tienePagos) return false;
+        if (tieneConv) throw Bloqueo('Esta casa tiene un convenio con folio; no se puede eliminar.');
+      }
+      if (this.casaConHistoria(id)) {
+        throw Bloqueo('La casa ' + uObj.clave + ' es del condominio: tiene pagos de meses anteriores. Solo se eliminan casas de prueba.');
       }
       var debe = estado.cargos.some(function (c) { return c.unidadId === id && Number(c.monto) > 0.005; });
       var u = CC.Sesion && CC.Sesion.hayUsuarios() ? CC.Sesion.usuario() : null;
-      if (debe && u && u.rol !== 'comite') {
-        throw Bloqueo('Esta casa tiene cargos: eliminarla borraría lo que debe. Eso lo hace alguien del comité.');
+      if ((debe || tienePagos || tieneConv) && u && u.rol !== 'comite') {
+        throw Bloqueo('Esta casa tiene movimientos registrados: eliminarla cambia los números. Eso lo hace alguien del comité.');
       }
-      estado.unidades = estado.unidades.filter(function (u) { return u.id !== id; });
+      var clave = String(uObj.clave || '');
+      // Los folios no se borran ni se repiten ("que sean foliados para que no haya ninguna trampa")
+      estado.foliosBaja = estado.foliosBaja || [];
+      var hoyBaja = new Date().toISOString();
+      [['P-', estado.pagos, 'monto'], ['I-', estado.ingresos, 'monto'], ['CV-', estado.convenios, 'adeudo']].forEach(function (s) {
+        (s[1] || []).forEach(function (x) {
+          if (x.unidadId !== id || !(Number(x.folio) > 0)) return;
+          estado.foliosBaja.push({ pre: s[0], folio: x.folio, fecha: x.fecha, monto: Number(x[s[2]]) || 0, clave: clave, baja: hoyBaja });
+        });
+      });
+      estado.unidades = estado.unidades.filter(function (x) { return x.id !== id; });
       estado.cargos = estado.cargos.filter(function (c) { return c.unidadId !== id; });
       estado.pagos = estado.pagos.filter(function (p) { return p.unidadId !== id; });
       estado.convenios = (estado.convenios || []).filter(function (c) { return c.unidadId !== id; });
+      estado.ingresos = (estado.ingresos || []).filter(function (i) { return i.unidadId !== id; });
+      estado.facturas = (estado.facturas || []).filter(function (f) { return f.unidadId !== id && (!clave || String(f.casa || '') !== clave); });
+      estado.tickets = (estado.tickets || []).filter(function (t) { return t.unidadId !== id; });
+      estado.reservas = (estado.reservas || []).filter(function (r) { return r.unidadId !== id; });
+      estado.visitas = (estado.visitas || []).filter(function (v) { return v.unidadId !== id; });
       estado.avisosAdeudo = (estado.avisosAdeudo || []).filter(function (a) { return a.unidadId !== id; });
       estado.notas = (estado.notas || []).filter(function (n) { return n.unidadId !== id; });
       guardar();
@@ -860,6 +1279,51 @@ CC.Store = (function () {
       if (r) { r.estado = 'cancelada'; r.motivo = motivo || ''; r.cancelada = new Date().toISOString(); guardar(); }
       return r;
     },
+    /* --- buzón de quejas y reportes de los vecinos (tickets) --- */
+    agregarTicket: function (t) {
+      estado.tickets = estado.tickets || [];
+      t.id = nuevoId('tk');
+      estado.meta.folioTicket = (estado.meta.folioTicket || 0) + 1;
+      t.folio = estado.meta.folioTicket;
+      t.creado = new Date().toISOString();
+      t.estado = t.estado || 'activo';
+      t.seguimiento = t.seguimiento || [];
+      estado.tickets.push(t);
+      estado.meta.demo = false;
+      guardar();
+      return t;
+    },
+    /** Cambia el estado o los datos de un reporte; lo que se escriba en `nota` queda en su seguimiento. */
+    actualizarTicket: function (id, cambios, nota) {
+      var t = this.ticket(id);
+      if (!t) return null;
+      var antes = t.estado;
+      Object.assign(t, cambios || {});
+      if (cambios && cambios.estado === 'resuelto' && antes !== 'resuelto') t.resuelto = t.resuelto || CC.per.hoyISO();
+      if (cambios && cambios.estado && cambios.estado !== 'resuelto') t.resuelto = null;
+      if (nota || (cambios && cambios.estado && cambios.estado !== antes)) {
+        t.seguimiento = t.seguimiento || [];
+        t.seguimiento.push({ fecha: new Date().toISOString(), estado: t.estado, cambio: cambios && cambios.estado && cambios.estado !== antes ? cambios.estado : '', texto: nota || '' });
+      }
+      estado.meta.demo = false;
+      guardar();
+      return t;
+    },
+    /** Los tickets que ya tenían en CondoVive (no se repiten si se vuelven a traer). */
+    ponerTicketsCondoVive: function (lista) {
+      estado.tickets = estado.tickets || [];
+      var ya = {};
+      estado.tickets.forEach(function (t) { if (t.cvId) ya[t.cvId] = t; });
+      var n = 0;
+      lista.forEach(function (x) {
+        if (ya[x.cvId]) { ya[x.cvId].estado = x.estado; return; }
+        estado.meta.folioTicket = (estado.meta.folioTicket || 0) + 1;
+        estado.tickets.push(Object.assign({ id: nuevoId('tk'), folio: estado.meta.folioTicket, creado: new Date().toISOString(), seguimiento: [], origen: 'condovive' }, x));
+        n++;
+      });
+      guardar();
+      return n;
+    },
     /* --- registro de visitas en la caseta --- */
     agregarVisita: function (v) {
       v.id = nuevoId('vis');
@@ -889,6 +1353,51 @@ CC.Store = (function () {
       var c = buscar(estado.cuentas, id);
       if (c) { cambiarConHistorial(c, cambios); estado.meta.demo = false; guardar(); }
       return c;
+    },
+    /** Girado o pagado: informativo, el egreso ya cuenta desde que se giró (js/cheques.js). */
+    estadoCheque: function (id, cual, fecha) {
+      var g = buscar(estado.gastos, id);
+      if (!g || g.estado === 'cancelado') return null;
+      cambiarConHistorial(g, { chequeEstado: cual, chequeCobrado: cual === 'pagado' ? fecha : '' });
+      guardar();
+      return g;
+    },
+    /** Los que se cancelaron cuando un cheque sin cobrar todavía no era egreso (hasta la 1.1.17). */
+    chequesCancelados: function () { return estado.cheques || []; },
+    /** Los del reporte de cheques en tránsito del sistema anterior; el que ya estaba no se repite. */
+    ponerChequesCondoVive: function (lista) {
+      var clave = function (f, n, m) { return [f, n || '', Number(m)].join('|'); }, ya = {}, n = 0;
+      estado.gastos.forEach(function (g) { if (g.metodo === 'Cheque') ya[clave(g.fecha, g.referencia, g.monto)] = 1; });
+      estado.cheques.forEach(function (c) { ya[clave(c.fecha, c.numero, c.monto)] = 1; });
+      lista.forEach(function (c) {
+        var k = clave(c.fecha, c.numero, c.monto);
+        if (ya[k]) return;
+        ya[k] = 1; n++;
+        chequeAEgreso(estado, c);
+      });
+      if (n) guardar();
+      return n;
+    },
+
+    /* --- cambios a los movimientos que vinieron del sistema anterior (js/corregir.js) --- */
+    ajustesHistorico: function () { return estado.ajustesHist || []; },
+    /** nuevo = null lo elimina. "antes" es el renglón como se ve ahora: si ya se había corregido, trae su ajuste. */
+    ajustarHistorico: function (tipo, antes, nuevo, motivo) {
+      var a = antes.ajuste ? buscar(estado.ajustesHist, antes.ajuste) : null;
+      if (nuevo) { nuevo = Object.assign({}, nuevo); delete nuevo.ajuste; }
+      if (a) { a.previos = (a.previos || []).concat([{ nuevo: a.nuevo, motivo: a.motivo, por: a.por, fecha: a.fecha }]); }
+      else { a = { id: nuevoId('ajh'), tipo: tipo, clave: claveHist(antes), antes: Object.assign({}, antes) }; estado.ajustesHist.push(a); }
+      a.nuevo = nuevo || null; a.motivo = motivo || ''; a.por = quien(); a.fecha = new Date().toISOString();
+      guardar();
+      return a;
+    },
+    /** El renglón vuelve a quedar como vino. */
+    restaurarHistorico: function (id) {
+      var a = buscar(estado.ajustesHist, id);
+      if (!a) return null;
+      estado.ajustesHist = estado.ajustesHist.filter(function (x) { return x.id !== id; });
+      guardar();
+      return a;
     },
     agregarTraspaso: function (t) {
       t.id = nuevoId('tra');
@@ -922,6 +1431,15 @@ CC.Store = (function () {
       i.periodo = String(i.fecha).slice(0, 7);
       i.registrado = new Date().toISOString();
       estado.ingresos.push(i);
+      estado.meta.demo = false;
+      guardar();
+      return i;
+    },
+    editarIngreso: function (id, cambios) {
+      var i = buscar(estado.ingresos, id);
+      if (!i || i.cancelado) return null;
+      if (cambios.fecha) cambios.periodo = String(cambios.fecha).slice(0, 7);
+      if (!cambiarConHistorial(i, cambios)) return null;
       estado.meta.demo = false;
       guardar();
       return i;
@@ -969,6 +1487,37 @@ CC.Store = (function () {
       estado.difusiones = estado.difusiones.filter(function (d) { return d.id !== id; });
       guardar();
     },
+
+    /* --- archivos adjuntos (js/adjuntos.js): aquí solo su nombre y de qué son --- */
+    adjuntos: function () { return estado.adjuntos || []; },
+    agregarAdjuntos: function (l) {
+      var f = new Date().toISOString(), por = quien();
+      l = l.map(function (a) { return Object.assign({ id: nuevoId('adj'), fecha: f, por: por }, a); });
+      estado.adjuntos = l.concat(estado.adjuntos || []);
+      guardar();
+      return l;
+    },
+    borrarAdjunto: function (id) {
+      var a = buscar(estado.adjuntos || [], id);
+      if (!a) return null;
+      estado.adjuntos = estado.adjuntos.filter(function (x) { return x.id !== id; });
+      guardar();
+      return a;
+    },
+    /** Cómo se reconoce un renglón del histórico aunque cambie su lugar en la lista o se corrija. */
+    claveHistorico: function (x) { var a = x.ajuste && buscar(estado.ajustesHist, x.ajuste); return a ? a.clave : claveHist(x); },
+
+    /* --- a quién se le mandó su estado de cuenta o el estado financiero --- */
+    enviosEstado: function () { return estado.enviosEC || []; },
+    anotarEnvioEstado: function (e) {
+      var f = new Date().toISOString();
+      var l = [].concat(e).map(function (x) { return Object.assign({ id: nuevoId('env'), fecha: f }, x); });
+      estado.enviosEC = l.concat(estado.enviosEC || []);
+      guardar();
+      return l;
+    },
+    listaFinanciero: function () { return estado.listaFinanciero || { marcados: [], otros: [] }; },
+    guardarListaFinanciero: function (l) { estado.listaFinanciero = l; guardar(); },
 
     /* --- expediente del condominio --- */
     agregarDocumento: function (d) {
@@ -1025,6 +1574,15 @@ CC.Store = (function () {
     /** Vacia todo y deja la estructura lista para capturar un condominio real. */
     empezarDeCero: function (datosCondominio) {
       estado = migrar(CC.Seed.vacio(datosCondominio));
+      driver.escribir(estado);
+      emitir();
+    },
+    /** Mallorca, 14-dic: "Borrar todo" con contraseña (Ajustes). Sin regla de papel: la contraseña es el candado. */
+    borrarTodo: function (datosCondominio) {
+      var logo = estado && estado.condominio ? estado.condominio.logo : undefined;
+      estado = migrar(CC.Seed.vacio(datosCondominio));
+      if (logo !== undefined) estado.condominio.logo = logo;   // el logo se queda, como el nombre
+      else ponerLogoDelPerfil(estado);
       driver.escribir(estado);
       emitir();
     },

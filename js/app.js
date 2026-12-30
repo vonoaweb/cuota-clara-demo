@@ -47,15 +47,25 @@
   /* ---------- Selector de periodo ---------- */
   function llenarPeriodos() {
     var sel = document.getElementById('selPeriodo');
-    var lista = CC.Model.periodos();
-    if (lista.indexOf(periodoActivo) < 0) { lista.push(periodoActivo); lista.sort().reverse(); }
-    sel.innerHTML = lista.map(function (p) {
-      return '<option value="' + p + '"' + (p === periodoActivo ? ' selected' : '') + '>' +
-        CC.ui.esc(CC.fmt.periodo(p)) + '</option>';
+    // Mallorca, 22-dic-2026: "Simplificar el periodo. Mes y año separado". El de siempre queda escondido:
+    // es el que avisa del cambio a todo el programa.
+    var tope = CC.per.suma(CC.per.hoy(), 12), anios = {};
+    CC.Model.periodos().forEach(function (p) { if (p <= tope) anios[p.slice(0, 4)] = 1; });
+    anios[periodoActivo.slice(0, 4)] = 1;
+    var lista = [], dos = function (i) { return (i < 9 ? '0' : '') + (i + 1); };
+    Object.keys(anios).sort().forEach(function (a) { for (var i = 0; i < 12; i++) lista.push(a + '-' + dos(i)); });
+    var opcion = function (v, texto, on) { return '<option value="' + v + '"' + (on ? ' selected' : '') + '>' + CC.ui.esc(texto) + '</option>'; };
+    sel.innerHTML = lista.map(function (p) { return opcion(p, CC.fmt.periodo(p), p === periodoActivo); }).join('');
+    document.getElementById('selMes').innerHTML = lista.slice(0, 12).map(function (p) {
+      return opcion(p.slice(5), CC.fmt.periodo(p).split(' ')[0], p.slice(5) === periodoActivo.slice(5));
     }).join('');
+    document.getElementById('selAnio').innerHTML = Object.keys(anios).sort().map(function (a) { return opcion(a, a, a === periodoActivo.slice(0, 4)); }).join('');
   }
 
   /* ---------- Dibujado ---------- */
+  var pasos = 0;   // cuántas pantallas se han abierto desde que arrancó (para "Regresar")
+  window.addEventListener('hashchange', function () { pasos++; });
+
   function dibujar(mantenerFoco) {
     var v = vistaActual();
     var c = ctx();
@@ -66,6 +76,16 @@
     document.getElementById('brandCondo').textContent =
       CC.Store.condominio().nombre || 'Sin nombre todavía';
 
+    // Las pantallas que no dependen del mes no muestran el selector
+    document.documentElement.classList.toggle('sin-periodo', !!v.sinPeriodo);
+
+    // Regresar a la pantalla anterior (Mallorca, 13-nov: "no deja regresarte")
+    var volver = document.getElementById('topVolver');
+    if (volver) {
+      volver.hidden = !(pasos > 0 && ruta.nombre !== 'panel');
+      volver.onclick = function () { history.back(); };
+    }
+
     // Botones de accion de la vista
     var acciones = typeof v.acciones === 'function' ? (v.acciones(c) || []) : [];
     document.getElementById('topActions').innerHTML = acciones.map(function (a) {
@@ -75,18 +95,21 @@
 
     // Cuerpo
     var raiz = document.getElementById('view');
-    var foco = mantenerFoco && document.activeElement ? document.activeElement.id : null;
-    var caret = foco && document.activeElement.selectionStart;
+    var activo = mantenerFoco ? document.activeElement : null;
+    var foco = activo && activo.id ? activo.id : null;
+    var caretIni = foco ? activo.selectionStart : null;
+    var caretFin = foco ? activo.selectionEnd : null;
 
     raiz.innerHTML = v.render(c);
     if (typeof v.montar === 'function') v.montar(raiz, c, dibujar);
+    CC.Ordenar.conectar(raiz);
 
     if (foco) {
       var el = raiz.querySelector('#' + foco);
       if (el) {
-        el.focus();
-        if (caret !== null && el.setSelectionRange) {
-          try { el.setSelectionRange(caret, caret); } catch (e) { /* tipo sin seleccion */ }
+        try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+        if (caretIni !== null && el.setSelectionRange) {
+          try { el.setSelectionRange(caretIni, caretFin === null ? caretIni : caretFin); } catch (e) { /* tipo sin seleccion */ }
         }
       }
     }
@@ -94,6 +117,11 @@
     // Reservas solo aparece si el condominio tiene áreas que se apartan
     var hayAreas = CC.Store.amenidades().length > 0;
     document.querySelectorAll('[data-route="reservas"]').forEach(function (a) { a.hidden = !hayAreas; });
+    var bz = document.getElementById('badgeBuzon');
+    if (bz) {
+      var abiertosBz = CC.Store.tickets().filter(function (t) { return t.estado === 'activo' || t.estado === 'pendiente'; }).length;
+      bz.hidden = !abiertosBz; bz.textContent = abiertosBz ? String(abiertosBz) : '';
+    }
     var hayVisitas = !!CC.Store.condominio().registroVisitas;
     document.querySelectorAll('[data-route="visitas"]').forEach(function (a) { a.hidden = !hayVisitas; });
 
@@ -185,7 +213,14 @@
       if (e.key === 'Escape') CC.ui.cerrarModal();
     });
 
-    // Periodo
+    // Periodo: mes y año por separado
+    ['selMes', 'selAnio'].forEach(function (id) {
+      document.getElementById(id).addEventListener('change', function () {
+        var sel = document.getElementById('selPeriodo');
+        sel.value = document.getElementById('selAnio').value + '-' + document.getElementById('selMes').value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
     document.getElementById('selPeriodo').addEventListener('change', function (e) {
       periodoActivo = e.target.value;
       dibujar();
@@ -222,8 +257,25 @@
     window.addEventListener('unhandledrejection', function (e) { if (avisarBloqueo(e.reason)) e.preventDefault(); });
   }
 
+  /* Al empezar el mes, el programa pasa solo al nuevo aunque lo hayan dejado abierto. Si están
+     viendo otro mes no se les mueve, y si hay una ventana o un campo abierto se espera. */
+  var mesVisto = CC.per.hoy();
+  function revisarMes() {
+    var hoy = CC.per.hoy(), el = document.activeElement;
+    if (hoy === mesVisto) return;
+    if (!document.getElementById('modal').hidden || (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    var estaba = periodoActivo === mesVisto;
+    mesVisto = hoy;
+    if (estaba) periodoActivo = hoy;
+    CC.Model.aplicarRecargos();
+    dibujar();
+    if (estaba) CC.ui.toast('Ya es ' + CC.fmt.periodo(hoy).toLowerCase() + ': el programa pasó al mes nuevo', 'good');
+  }
+
   /* ---------- Arranque ---------- */
   function iniciar() {
+    // En línea (nube.js): primero se entra y se baja el condominio; luego sí arranca
+    if (CC.Nube && CC.Nube.activa && !CC.Nube.listo()) { CC.ui.aplicarTema(CC.ui.leerTema()); CC.Nube.arrancar(iniciar); return; }
     CC.ui.aplicarTema(CC.ui.leerTema());
     CC.ui.aplicarLetra(CC.ui.leerLetra());
     CC.Store.iniciar();
@@ -232,6 +284,8 @@
     conectar();
     dibujar();
     CC.Sesion.pintarPuerta();
+    setInterval(revisarMes, 60000);
+    window.addEventListener('focus', revisarMes);
   }
 
   if (document.readyState === 'loading') {

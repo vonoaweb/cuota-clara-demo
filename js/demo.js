@@ -4,7 +4,8 @@
  * de verdad. Si el perfil trae demoPublico: true, todo WhatsApp que se mande desde
  * el sistema (avisos de adeudo, recibos, reservas) le llega a quien está probando
  * el demo: se le pide su número una vez y se queda en su navegador, nada más.
- * Sin demoPublico este archivo no hace nada.
+ * En una prueba gratuita (perfil con `prueba`) hace lo mismo mientras se usan los datos
+ * de ejemplo. Sin demoPublico ni prueba este archivo no hace nada.
  */
 window.CC = window.CC || {};
 
@@ -12,7 +13,13 @@ CC.Demo = (function () {
   var LLAVE = 'cuotaclara-demo-whatsapp';
   var memoria = '';   // por si el navegador no deja guardar
 
-  function activo() { return !!(CC.Perfil && CC.Perfil.demoPublico); }
+  // En una prueba gratuita, solo mientras tengan los datos de ejemplo: con los suyos,
+  // los avisos van a sus vecinos de verdad
+  function activo() {
+    if (!CC.Perfil) return false;
+    if (CC.Perfil.demoPublico) return true;
+    return !!(CC.Perfil.prueba && CC.Store.estado() && CC.Store.estado().meta && CC.Store.estado().meta.semilla);
+  }
 
   function numero() {
     try { return localStorage.getItem(LLAVE) || memoria; } catch (e) { return memoria; }

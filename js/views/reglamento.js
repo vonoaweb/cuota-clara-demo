@@ -37,9 +37,7 @@ CC.vistas.reglamento = {
 
     /* --- Buscador: lo que de verdad se usa cuando hay un pleito --- */
     out.push('<div class="section__head noprint" style="align-items:center">' +
-      '<div class="search"><svg class="i"><use href="#i-buscar"/></svg>' +
-      '<input class="input" id="qRegl" type="search" placeholder="Buscar en el reglamento: mascotas, ruido, alberca…" ' +
-      'value="' + esc(busquedaRegl) + '"></div>' +
+      CC.ui.cajaBuscar('qRegl', busquedaRegl, 'Buscar en el reglamento: mascotas, ruido, alberca…') +
       (busquedaRegl ? '<button class="btn btn--sm btn--ghost" id="qReglLimpiar">Ver todo</button>' : '') +
       '</div>');
 
@@ -56,8 +54,7 @@ CC.vistas.reglamento = {
 
       var visibles = termino
         ? articulos.filter(function (a) {
-            return a.texto.toLowerCase().indexOf(termino) >= 0 ||
-                   cap.nombre.toLowerCase().indexOf(termino) >= 0;
+            return CC.ui.coincide(a.texto + ' ' + cap.nombre, busquedaRegl);
           })
         : articulos;
 
@@ -157,8 +154,11 @@ CC.vistas.reglamento = {
       });
     }
 
-    var q = raiz.querySelector('#qRegl');
-    if (q) q.oninput = function () { busquedaRegl = q.value; redibujar(true); };
+    var espReg = null;
+    CC.ui.conectarBuscar(raiz, 'qRegl', function (val) {
+      clearTimeout(espReg);
+      espReg = setTimeout(function () { busquedaRegl = val; redibujar(true); }, 180);
+    });
 
     var limpiar = raiz.querySelector('#qReglLimpiar');
     if (limpiar) limpiar.onclick = function () { busquedaRegl = ''; redibujar(); };
@@ -181,7 +181,7 @@ CC.vistas.reglamento = {
     });
   },
 
-  imprimir: function () { window.print(); },
+  imprimir: function () { CC.Vista.pantalla(); },
 
   /* ---------- Capítulos ---------- */
   nuevoCapitulo: function () {

@@ -30,10 +30,10 @@ function recibosDe(periodo) {
 }
 
 CC.vistas.recibos = {
-  titulo: 'Recibos firmados',
+  titulo: 'Recibos',
   sub: function (ctx) {
     var n = recibosDe(ctx.periodo).length;
-    return n + (n === 1 ? ' recibo' : ' recibos') + ' en ' + CC.fmt.periodo(ctx.periodo);
+    return n + (n === 1 ? ' recibo firmado' : ' recibos firmados') + ' en ' + CC.fmt.periodo(ctx.periodo);
   },
   acciones: function () {
     return [{ texto: 'Nuevo recibo', icono: 'mas', clase: 'btn', accion: 'nuevo' }];
@@ -46,6 +46,11 @@ CC.vistas.recibos = {
     var total = vigentes.reduce(function (a, g) { return a + (Number(g.monto) || 0); }, 0);
     var out = [];
 
+    // Mallorca, 22-dic-2026: no encontraban los recibos de lo que reciben. Desde aquí se llega a todos.
+    out.push('<div class="chips" style="margin-bottom:16px"><button type="button" class="chip is-on">Egresos con firma</button>' +
+      '<button type="button" class="chip" data-irrec="entra">Recibos de ingresos y pagos</button>' +
+      '<button type="button" class="chip" data-irrec="sale">Recibos de egresos</button></div>');
+
     out.push(CC.ui.stats([
       { lab: 'Recibos del mes', val: String(vigentes.length), nota: '<span>' + esc(CC.fmt.periodo(ctx.periodo)) + '</span>' },
       { lab: 'Pagado en mano', val: CC.fmt.money(total), nota: '<span>con firma de quien recibió</span>' },
@@ -54,7 +59,7 @@ CC.vistas.recibos = {
     ]));
 
     if (!lista.length) {
-      out.push('<div class="panelbox"><div class="empty"><strong>Sin recibos este mes</strong>' +
+      out.push('<div class="panelbox"><div class="empty"><strong>Sin recibos firmados este mes</strong>' +
         '<p>Cuando alguien cobre en mano —el jardinero, el plomero, los de la basura— registra el egreso con su recibo: ' +
         'firma con el dedo y queda con folio.</p>' +
         '<button class="btn" data-accion="nuevo" style="margin-top:8px">Hacer el primero</button></div></div>');
@@ -85,7 +90,8 @@ CC.vistas.recibos = {
         '<div class="recibo__tot"><span>Cantidad entregada</span><strong>' + esc(CC.fmt.money2(g.monto)) + '</strong></div>' +
         '<div class="recibo__acciones noprint">' +
         (cancel ? '' : '<button class="btn btn--sm btn--soft" data-pdf="' + esc(g.id) + '">' + CC.ui.icono('imprimir', 'i--sm') + ' Descargar PDF</button>') +
-        '<button class="btn btn--sm btn--ghost" data-corregir="' + esc(g.id) + '">' + (cancel ? 'Ver' : 'Corregir') + '</button>' +
+        '<button class="btn btn--sm btn--ghost" data-corregir="' + esc(g.id) + '">' + (cancel ? 'Ver' : 'Editar') + '</button>' +
+        (cancel ? '' : '<button class="btn btn--sm btn--ghost" data-recdel="egreso|' + esc(g.id) + '">Eliminar</button>') +
         '</div></article>';
     }).join('') + '</div>');
 
@@ -93,7 +99,11 @@ CC.vistas.recibos = {
   },
 
   montar: function (raiz) {
+    raiz.querySelectorAll('[data-irrec]').forEach(function (b) {
+      b.onclick = function () { libretaTipo = b.getAttribute('data-irrec'); libretaCuenta = 'todo'; libretaBusca = ''; location.hash = '#/libreta'; };
+    });
     pintarImagenes(raiz);
+    CC.Corregir.conectar(raiz);
     raiz.querySelectorAll('[data-pdf]').forEach(function (b) {
       b.onclick = function () { CC.Comprobantes.descargar(CC.Comprobantes.reciboEgreso(b.getAttribute('data-pdf'))); };
     });

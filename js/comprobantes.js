@@ -9,7 +9,7 @@ window.CC = window.CC || {};
 
 CC.Comprobantes = (function () {
   var TINTA = '#111A22', TINTA2 = '#37495A', GRIS = '#66798A', LINEA = '#C3CED7',
-    ACENTO = '#1B3A5C', SUAVE = '#E4EBF2', BIEN = '#1A6E45', MAL = '#9C2F28';
+    ACENTO = '#1B3A5C', SUAVE = '#E4EBF2', CLARO = '#D6E2EE', CEBRA = '#F5F8FB', BIEN = '#1A6E45', MAL = '#9C2F28';
   var M = 36;                 // margen
   var DER = 612 - M - 158;    // columna derecha de los recibos (total y firma)
 
@@ -50,7 +50,7 @@ CC.Comprobantes = (function () {
     var X = doc.ancho - M;
     doc.texto(tipo.toUpperCase(), X, M + 8, { tam: 8, negrita: true, color: ACENTO, alinear: 'der' });
     // "P-0012" lleva la palabra Folio; "Casa 12" o "Noviembre 2026" van tal cual
-    doc.texto((/^[A-Z]{1,2}-\d/.test(fol) ? 'Folio ' : '') + fol, X, M + 23, { tam: 13, negrita: true, color: TINTA, alinear: 'der' });
+    doc.texto((/^([A-Z]{1,2}-)?\d+$/.test(fol) ? 'Folio ' : '') + fol, X, M + 23, { tam: 13, negrita: true, color: TINTA, alinear: 'der' });
     doc.texto('Fecha: ' + CC.fmt.fechaCorta(fecha), X, M + 35, { tam: 8.5, color: GRIS, alinear: 'der' });
     doc.linea(M, M + 45, doc.ancho - M, M + 45, { grosor: 1.1, color: TINTA });
     return M + 45;
@@ -63,14 +63,28 @@ CC.Comprobantes = (function () {
     doc.texto(etiqueta.toUpperCase(), M, y, { tam: 6.8, negrita: true, color: GRIS });
     var y2 = doc.parrafo(valor || '—', M + 88, y, o.ancho || (DER - 18 - M - 88),
       { tam: tam, negrita: o.negrita, color: o.color || TINTA, interlineado: tam * 1.35 });
-    return y2 + (o.despues === undefined ? 5 : o.despues);
+    doc.linea(M, y2 - 4, DER - 18, y2 - 4, { grosor: 0.35, color: LINEA });
+    return y2 + 3 + (o.despues === undefined ? 5 : o.despues);
   }
 
   function cajaTotal(doc, y, etiqueta, monto) {
-    doc.rect(DER, y, 158, 56, { relleno: SUAVE, radio: 6 });
-    doc.texto(etiqueta.toUpperCase(), DER + 12, y + 16, { tam: 6.8, negrita: true, color: ACENTO });
-    doc.texto(CC.fmt.money2(monto), DER + 146, y + 42, { tam: 18, negrita: true, color: TINTA, alinear: 'der' });
+    doc.rect(DER, y, 158, 56, { relleno: ACENTO, radio: 6 });
+    doc.texto(etiqueta.toUpperCase(), DER + 12, y + 16, { tam: 6.8, negrita: true, color: CLARO });
+    doc.texto(CC.fmt.money2(monto), DER + 146, y + 42, { tam: 18, negrita: true, color: '#FFFFFF', alinear: 'der' });
     return y + 56;
+  }
+
+  /** Al vecino no le dice nada el nombre del programa de antes. */
+  function sinOrigen(t) { return String(t || '').replace(/\ben CondoVive\b/gi, 'en el sistema anterior').replace(/\bCondoVive\s+(?=[A-Z]-?\d)/gi, '').replace(/\bCondoVive\b/gi, 'sistema anterior'); }
+  /** «Mantenimiento Octubre 2026 1,500 RECARGOS RECARGOS OCTUBRE 100» → «Mantenimiento Octubre 2026 · RECARGOS OCTUBRE» (los montos van en el desglose). */
+  function conceptoLimpio(t, montos) {
+    t = ' ' + String(t || '').replace(/\s+/g, ' ') + ' ';
+    montos.forEach(function (m) {
+      var con = CC.fmt.money2(m).replace('$', ''), sin = con.replace(/\.00$/, ''), k = [con, sin, sin.replace(/,/g, '')];
+      for (var i = 0; i < k.length; i++) { var j = t.indexOf(' ' + k[i] + ' '); if (j >= 0) { t = t.slice(0, j) + ' · ' + t.slice(j + k[i].length + 2); break; } }
+    });
+    t = t.replace(/(^|\s)([^\s·]+)\s+\2(?=\s|$)/gi, '$1$2').replace(/\s+/g, ' ').replace(/(\s·)+(?=\s·|\s*$)/g, '').replace(/^\s*·?\s*/, '').trim();
+    return t;
   }
 
   function firma(doc, x, yLinea, ancho, img, nombre, rol) {
@@ -137,13 +151,14 @@ CC.Comprobantes = (function () {
       doc.texto(CC.fmt.money2(d.aFavor), DER - 18, y, { tam: 9, color: TINTA, alinear: 'der' });
       y += 13;
     }
-    y += 6;
-    y = dato(doc, y, 'Forma de pago', [p.metodo, p.referencia ? 'referencia ' + p.referencia : ''].filter(Boolean).join(' · '), { tam: 9.5 });
+    doc.linea(M, y - 4, DER - 18, y - 4, { grosor: 0.35, color: LINEA });
+    y += 8;
+    y = dato(doc, y, 'Forma de pago', [p.metodo, p.referencia ? 'referencia ' + sinOrigen(p.referencia) : ''].filter(Boolean).join(' · '), { tam: 9.5 });
     if (d.convenio) {
       y = dato(doc, y, 'Convenio', 'Abono al convenio ' + folio('CV-', d.convenio.convenio.folio) + ': ' +
         d.convenio.pagadas + ' de ' + d.convenio.plan.length + ' parcialidades cubiertas', { tam: 9 });
     }
-    if (p.nota) dato(doc, y, 'Nota', p.nota, { tam: 9 });
+    if (p.nota) dato(doc, y, 'Nota', sinOrigen(p.nota), { tam: 9 });
 
     var yb = cajaTotal(doc, top + 14, 'Total recibido', p.monto);
     var sd = d.saldoDespues;
@@ -159,11 +174,11 @@ CC.Comprobantes = (function () {
   }
 
   /** El mensaje que acompaña al recibo cuando se manda por WhatsApp. */
-  function textoReciboPago(pagoId) {
+  function textoReciboPago(pagoId, nombre) {
     var d = CC.Model.datosRecibo(pagoId);
     if (!d) return '';
     var p = d.pago, u = d.unidad || {}, c = CC.Store.condominio();
-    var quien = (u.inquilino || u.propietario || '').split(' ')[0];
+    var quien = nombre || (u.inquilino || u.propietario || '').split(' ')[0];
     var sd = d.saldoDespues;
     return [
       'Hola ' + quien + ', le confirmamos que recibimos su pago de ' + CC.fmt.money2(p.monto) +
@@ -236,20 +251,16 @@ CC.Comprobantes = (function () {
     var c = CC.Store.condominio();
     var fol = folio('E-', g.folioE);
     var cancel = g.estado === 'cancelado';
-    // Media carta, como el recibo de pago; con comprobante, carta y el comprobante abajo
-    var doc = CC.PDF.nuevo({ ancho: 612, alto: fotoImg ? 792 : 396, titulo: 'Recibo ' + fol + ' · ' + g.concepto });
+    // Carta vertical (Mallorca, 13-nov: "que sea vertical"); el comprobante, si hay, va abajo
+    var doc = CC.PDF.nuevo({ ancho: 612, alto: 792, titulo: 'Recibo ' + fol + ' · ' + g.concepto });
     var top = encabezado(doc, 'Recibo de egreso', fol, g.fecha, logo);
     var y = top + 24;
-    var rev = g.revision ? g.revision.nombre + ' · ' + CC.fmt.fechaCorta(g.revision.fecha) : '';
-
-    y = dato(doc, y, 'Pagamos a', g.proveedor, { negrita: true });
+    y = dato(doc, y, 'Proveedor', g.proveedor, { negrita: true });
     y = dato(doc, y, 'La cantidad de', CC.fmt.letras(g.monto), { tam: 8.5, despues: 8 });
     y = dato(doc, y, 'Por concepto de', g.concepto, { negrita: true });
     y = dato(doc, y, 'Categoría', g.categoria);
-    y = dato(doc, y, 'Forma de pago', [g.metodo, 'sale de ' + cuentaNombre(g.cuenta),
-      g.referencia ? 'referencia ' + g.referencia : ''].filter(Boolean).join(' · '), { tam: 9.5 });
+    y = dato(doc, y, 'Forma de pago', [g.metodo, g.referencia ? 'referencia ' + g.referencia : ''].filter(Boolean).join(' · '), { tam: 9.5 });
     y = dato(doc, y, 'Autorizó', g.autorizo, { negrita: true });
-    y = dato(doc, y, 'Revisó', rev || 'Pendiente de revisión', rev ? {} : { tam: 9, color: GRIS });
     if (g.nota) dato(doc, y, 'Nota', g.nota, { tam: 9 });
 
     var yb = cajaTotal(doc, top + 14, 'Total pagado', g.monto);
@@ -257,16 +268,10 @@ CC.Comprobantes = (function () {
       doc.texto('CANCELADO', DER, yb + 20, { tam: 6.8, negrita: true, color: MAL });
       doc.parrafo(g.motivoCancelacion || 'Conserva su folio, pero no cuenta en los egresos.', DER, yb + 34, 158,
         { tam: 9, color: MAL });
-    } else {
-      var nCorr = (g.historial || []).length;
-      doc.texto('REGISTRADO EN EL SISTEMA', DER, yb + 20, { tam: 6.8, negrita: true, color: GRIS });
-      doc.texto(CC.fmt.fechaCorta(g.registrado || g.fecha), DER, yb + 34, { tam: 10, color: TINTA });
-      doc.texto(nCorr ? 'Corregido ' + nCorr + (nCorr === 1 ? ' vez' : ' veces') + ' (queda el historial)' : 'Sin correcciones',
-        DER, yb + 47, { tam: 8.5, color: GRIS });
     }
 
-    firma(doc, M, 318, 190, null, c.administrador || 'Administración', 'Entregó por la administración');
-    firma(doc, DER, 318, 158, firmaImg, g.proveedor, 'Recibí conforme');
+    // Se firma en papel: la línea con el nombre de quien recibe
+    firma(doc, DER, 318, 158, null, g.proveedor, 'Recibí conforme');
     if (g.identificacion) doc.texto('Identificación: ' + g.identificacion, DER + 79, 351, { tam: 7, color: GRIS, alinear: 'centro' });
 
     if (fotoImg) {
@@ -326,6 +331,41 @@ CC.Comprobantes = (function () {
       firmaDer: { rol: 'Revisó', nombre: '' },
       pie: (t.cancelado ? 'CANCELADO. ' : '') + 'Póliza de traspaso entre cuentas. Generada el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.'
     });
+  }
+
+  /** El recibo de un movimiento de antes de empezar: ref = "ing-12", "egr-3" o "tra-0". Lleva el folio que ya tenía. */
+  function reciboHistorico(ref) {
+    var p = String(ref).split('-'), mv = CC.Store.movimientosCondoVive() || {};
+    var x = ({ ing: mv.ingresos, egr: mv.egresos, tra: mv.traspasos }[p[0]] || [])[Number(p[1])];
+    if (!x) return Promise.reject(new Error('No se encontró ese movimiento.'));
+    var adm = CC.Store.condominio().administrador || 'Administración', fol = String(x.folio || '') || 'S/F';
+    var letras = ['La cantidad de', CC.fmt.letras(x.monto), { tam: 8.5, despues: 8 }];
+    var nota = 'Movimiento registrado en el sistema anterior con este folio. Generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.';
+    if (p[0] === 'tra') {
+      return reciboSimple({ tipo: 'Póliza de traspaso', folio: fol, fecha: x.fecha, titulo: 'Traspaso ' + fol, archivo: 'Poliza de traspaso ' + fol,
+        filas: [['De la cuenta', cuentaNombre(x.de), { negrita: true }], ['A la cuenta', cuentaNombre(x.a), { negrita: true }], letras, ['Concepto', x.concepto]],
+        totalEtiqueta: 'Monto traspasado', monto: x.monto, firmaIzq: { rol: 'Hizo el traspaso', nombre: adm }, firmaDer: { rol: 'Revisó', nombre: '' }, pie: nota });
+    }
+    if (p[0] === 'egr') {
+      return reciboSimple({ tipo: 'Recibo de egreso', folio: fol, fecha: x.fecha, titulo: 'Recibo de egreso ' + fol, archivo: 'Recibo de egreso ' + fol + ' ' + (x.concepto || ''),
+        filas: [['Proveedor', x.proveedor, { negrita: true }], letras, ['Por concepto de', x.concepto, { negrita: true }], ['Categoría', x.categoria],
+          ['Forma de pago', [x.forma, cuentaNombre(x.cuenta)].filter(Boolean).join(' · ')]],
+        totalEtiqueta: 'Total pagado', monto: x.monto, firmaDer: { rol: 'Recibí conforme', nombre: x.proveedor || '' }, pie: 'Comprobante de egreso. ' + nota });
+    }
+    var u = CC.Store.unidades().filter(function (k) { return String(k.clave) === String(x.casa); })[0];
+    var partes = CC.Model.desglosarIngreso(x.concepto, x.monto);
+    return reciboSimple({ tipo: 'Recibo de pago', folio: fol, fecha: x.fecha, titulo: 'Recibo ' + fol + ' · Casa ' + (x.casa || ''), archivo: 'Recibo ' + fol + ' Casa ' + (x.casa || ''),
+      filas: [['Recibimos de', u ? u.propietario || u.inquilino : '', { negrita: true }], ['Casa', x.casa ? String(x.casa) : ''], letras,
+        ['Por concepto de', conceptoLimpio(x.concepto, partes.map(function (k) { return k.monto; })) || x.concepto, { tam: 9 }],
+        ['Desglose', partes.length > 1 ? partes.map(function (k) { return k.concepto + ' ' + CC.fmt.money2(k.monto); }).join(' · ') : '', { tam: 9 }],
+        ['Forma de pago', [x.forma, cuentaNombre(x.cuenta)].filter(Boolean).join(' · ')]],
+      totalEtiqueta: 'Total recibido', monto: x.monto, firmaDer: { rol: 'Recibió por la administración', nombre: adm }, pie: 'Consérvelo como comprobante de su pago. ' + nota });
+  }
+
+  /** El recibo de cualquier renglón: tipo de movimiento y su id (o "hist" y su lugar). */
+  function deMovimiento(tipo, id) {
+    return tipo === 'hist' ? reciboHistorico(id) : tipo === 'egreso' ? reciboEgreso(id) : tipo === 'ingreso' ? reciboIngreso(id)
+      : tipo === 'traspaso' ? polizaTraspaso(id) : reciboPago(id);
   }
 
   /* ---------- Convenio de pago (carta, para firmar) ---------- */
@@ -409,82 +449,214 @@ CC.Comprobantes = (function () {
     return cargarLogo().then(function (logo) { return estadoCuentaDoc(unidadId, desde, hasta, logo); });
   }
 
-  function estadoCuentaDoc(unidadId, desde, hasta, logo) {
+  /** Los de varias casas en un solo PDF, cada una en su hoja: para imprimirlos o para el comité. */
+  function estadosJuntos(ids, desde, hasta) {
+    return cargarLogo().then(function (logo) {
+      var doc = null, p = Promise.resolve();
+      ids.forEach(function (id) { p = p.then(function () { return estadoCuentaDoc(id, desde, hasta, logo, doc); }).then(function (r) { doc = r.doc; }); });
+      return p.then(function () {
+        doc.titulo = 'Estados de cuenta';
+        return { doc: doc, nombre: CC.PDF.nombreArchivo('Estados de cuenta ' + ids.length + ' casas ' + (desde === hasta ? '' : CC.fmt.periodo(desde) + ' a ') + CC.fmt.periodo(hasta)) };
+      });
+    });
+  }
+
+  function estadoCuentaDoc(unidadId, desde, hasta, logo, junto) {
     var u = CC.Store.unidad(unidadId);
     if (!u) return Promise.reject(new Error('No se encontró la casa.'));
     var c = CC.Store.condominio();
     var e = CC.Model.estadoCuentaCasa(unidadId, desde, hasta);
     var titulo = 'Estado de cuenta · Casa ' + u.clave;
-    var doc = CC.PDF.nuevo({ titulo: titulo });
+    var doc = junto ? junto.nuevaPagina() : CC.PDF.nuevo({ titulo: titulo });
     var ancho = doc.ancho - 2 * M;
     var LIMITE = doc.alto - 56;
     var rango = desde === hasta ? CC.fmt.periodo(desde) : CC.fmt.periodo(desde) + ' a ' + CC.fmt.periodo(hasta);
 
-    var y = encabezado(doc, 'Estado de cuenta', 'Casa ' + u.clave, CC.per.hoyISO(), logo) + 30;
-    doc.texto(u.propietario || '', M, y, { tam: 14, negrita: true, color: TINTA });
-    y += 16;
-    doc.texto(rango + (u.referencia ? ' · referencia bancaria ' + u.referencia : ''), M, y, { tam: 9.5, color: GRIS });
-    y += 22;
+    var hoja1 = doc.paginas.length - 1, m2 = CC.fmt.money2, debe = e.final > 0.005, favor = e.final < -0.005;
+    var sum = function (k) { return e.filas.reduce(function (a, m) { return a + (m[k] || 0); }, 0); };
+    var top = encabezado(doc, 'Estado de cuenta', 'Casa ' + u.clave, CC.per.hoyISO(), logo), y = top + 16, AN = 196;
+
+    // Arriba, lo que importa: de quién es y cuánto debe
+    var nom = { tam: 15, negrita: true };
+    doc.texto('CUENTA DE', M, y + 11, { tam: 6.8, negrita: true, color: GRIS });
+    doc.texto(recortar(doc, u.propietario || 'Casa ' + u.clave, ancho - AN - 20, nom), M, y + 29, Object.assign({ color: TINTA }, nom));
+    doc.texto(rango + (u.referencia ? ' · referencia ' + u.referencia : ''), M, y + 44, { tam: 9.5, color: GRIS });
+    doc.rect(M + ancho - AN, y, AN, 56, { relleno: debe ? MAL : favor ? BIEN : ACENTO, radio: 6 });
+    doc.texto(debe ? 'SALDO POR PAGAR' : favor ? 'SALDO A FAVOR' : 'AL CORRIENTE', M + ancho - AN + 13, y + 17, { tam: 7, negrita: true, color: '#FFFFFF' });
+    doc.texto(m2(Math.abs(e.final)), M + ancho - 13, y + 43, { tam: 20, negrita: true, color: '#FFFFFF', alinear: 'der' });
+    y += 70;
+
+    // Cómo se llega a ese saldo
+    var datos = [['Saldo anterior', e.inicial], ['+ Cargos', sum('cargo')], ['- Pagos', sum('abono')], ['= Saldo', e.final]], w4 = ancho / 4;
+    doc.rect(M, y, ancho, 38, { relleno: SUAVE, radio: 5 });
+    datos.forEach(function (d, k) {
+      doc.texto(d[0].toUpperCase(), M + w4 * k + 12, y + 14, { tam: 6.8, negrita: true, color: ACENTO });
+      doc.texto((d[1] < -0.005 ? '-' : '') + m2(Math.abs(d[1])), M + w4 * k + 12, y + 29, { tam: 11, negrita: true, color: k === 2 ? BIEN : TINTA });
+      if (k) doc.linea(M + w4 * k, y + 8, M + w4 * k, y + 30, { grosor: 0.6, color: LINEA });
+    });
+    y += 54;
 
     function cabecera() {
-      doc.rect(M, y, ancho, 20, { relleno: SUAVE });
-      var o = { tam: 7.2, negrita: true, color: ACENTO };
-      doc.texto('FECHA', M + 8, y + 13, o);
-      doc.texto('CONCEPTO', M + 70, y + 13, o);
-      doc.texto('CARGO', M + 370, y + 13, Object.assign({ alinear: 'der' }, o));
-      doc.texto('ABONO', M + 445, y + 13, Object.assign({ alinear: 'der' }, o));
-      doc.texto('SALDO', M + ancho - 8, y + 13, Object.assign({ alinear: 'der' }, o));
-      y += 20;
+      doc.rect(M, y, ancho, 21, { relleno: ACENTO });
+      var o = { tam: 7.2, negrita: true, color: '#FFFFFF' };
+      doc.texto('FECHA', M + 8, y + 13.5, o);
+      doc.texto('CONCEPTO', M + 70, y + 13.5, o);
+      doc.texto('CARGO', M + 370, y + 13.5, Object.assign({ alinear: 'der' }, o));
+      doc.texto('PAGO', M + 445, y + 13.5, Object.assign({ alinear: 'der' }, o));
+      doc.texto('SALDO', M + ancho - 8, y + 13.5, Object.assign({ alinear: 'der' }, o));
+      y += 21;
     }
+    function hojaSig() { doc.nuevaPagina(); y = M; doc.texto('Estado de cuenta · Casa ' + u.clave + ' · ' + rango, M, y, { tam: 8.5, negrita: true, color: ACENTO }); y += 12; }
     cabecera();
-    doc.texto('Saldo anterior', M + 70, y + 13, { tam: 9, negrita: true, color: TINTA });
-    doc.texto(CC.fmt.money2(e.inicial), M + ancho - 8, y + 13, { tam: 9, negrita: true, color: TINTA, alinear: 'der' });
-    doc.linea(M, y + 19, M + ancho, y + 19, { grosor: 0.4, color: LINEA });
+    doc.texto('Saldo anterior', M + 70, y + 12.5, { tam: 8.5, color: TINTA2 });
+    doc.texto(m2(e.inicial), M + ancho - 8, y + 12.5, { tam: 8.5, negrita: true, color: TINTA, alinear: 'der' });
     y += 19;
-    e.filas.forEach(function (m) {
-      if (y + 18 > LIMITE) { doc.nuevaPagina(); y = M + 10; cabecera(); }
-      doc.texto(CC.fmt.fechaCorta(m.fecha), M + 8, y + 12, { tam: 8.5, color: TINTA2 });
-      doc.texto(recortar(doc, m.concepto, 245, { tam: 8.5 }), M + 70, y + 12, { tam: 8.5, color: TINTA });
-      if (m.cargo) doc.texto(CC.fmt.money2(m.cargo), M + 370, y + 12, { tam: 8.5, color: TINTA, alinear: 'der' });
-      if (m.abono) doc.texto(CC.fmt.money2(m.abono), M + 445, y + 12, { tam: 8.5, color: BIEN, alinear: 'der' });
-      doc.texto(CC.fmt.money2(m.saldo), M + ancho - 8, y + 12, { tam: 8.5, negrita: true, color: TINTA, alinear: 'der' });
-      doc.linea(M, y + 17, M + ancho, y + 17, { grosor: 0.3, color: LINEA });
-      y += 17;
+    e.filas.forEach(function (m, k) {
+      if (y + 19 > LIMITE) { hojaSig(); cabecera(); }
+      if (k % 2 === 0) doc.rect(M, y, ancho, 19, { relleno: CEBRA });
+      doc.texto(CC.fmt.fechaCorta(m.fecha), M + 8, y + 12.5, { tam: 8.5, color: TINTA2 });
+      doc.texto(recortar(doc, sinOrigen(m.concepto), 245, { tam: 8.5 }), M + 70, y + 12.5, { tam: 8.5, color: TINTA });
+      if (m.cargo) doc.texto(m2(m.cargo), M + 370, y + 12.5, { tam: 8.5, color: TINTA, alinear: 'der' });
+      if (m.abono) doc.texto(m2(m.abono), M + 445, y + 12.5, { tam: 8.5, color: BIEN, alinear: 'der' });
+      doc.texto(m2(m.saldo), M + ancho - 8, y + 12.5, { tam: 8.5, negrita: true, color: TINTA, alinear: 'der' });
+      y += 19;
     });
-    y += 10;
-    if (y + 90 > LIMITE) { doc.nuevaPagina(); y = M + 20; }
-    doc.rect(M + ancho - 200, y, 200, 46, { relleno: e.final > 0.005 ? '#F7E2E0' : SUAVE, radio: 6 });
-    doc.texto(e.final > 0.005 ? 'SALDO POR PAGAR' : e.final < -0.005 ? 'SALDO A FAVOR' : 'AL CORRIENTE',
-      M + ancho - 188, y + 15, { tam: 7, negrita: true, color: e.final > 0.005 ? MAL : ACENTO });
-    doc.texto(CC.fmt.money2(Math.abs(e.final)), M + ancho - 12, y + 36, { tam: 16, negrita: true, color: TINTA, alinear: 'der' });
+    if (!e.filas.length) { doc.texto('Sin movimientos en este periodo.', M + 70, y + 12.5, { tam: 8.5, color: GRIS }); y += 19; }
+    doc.linea(M, y, M + ancho, y, { grosor: 0.8, color: ACENTO });
+    y += 22;
 
     if (e.pendientes.length) {
-      doc.texto('LO QUE QUEDA PENDIENTE', M, y + 12, { tam: 7, negrita: true, color: GRIS });
-      var yy = y + 26;
+      if (y + 50 > LIMITE) { hojaSig(); y += 8; }
+      doc.texto('Lo que queda pendiente', M, y, { tam: 10.5, negrita: true, color: TINTA });
+      y += 8;
       e.pendientes.forEach(function (p) {
-        if (yy > LIMITE) return;
-        doc.texto(CC.fmt.periodo(p.periodo) + ': ' + CC.fmt.money2(p.total) +
-          (p.partes.length > 1 ? '  (' + p.partes.map(function (x) { return x.etiqueta + ' ' + CC.fmt.money2(x.monto); }).join(' + ') + ')' : ''),
-          M, yy, { tam: 8.5, color: TINTA2 });
-        yy += 12;
+        if (y + 18 > LIMITE) { hojaSig(); }
+        doc.texto(CC.fmt.periodo(p.periodo), M + 8, y + 12, { tam: 9, color: TINTA });
+        if (p.partes.length > 1) doc.texto(recortar(doc, p.partes.map(function (x) { return x.etiqueta + ' ' + m2(x.monto); }).join(' + '), 260, { tam: 8 }), M + 120, y + 12, { tam: 8, color: GRIS });
+        doc.texto(m2(p.total), M + ancho - 8, y + 12, { tam: 9, negrita: true, color: TINTA, alinear: 'der' });
+        doc.linea(M, y + 18, M + ancho, y + 18, { grosor: 0.35, color: LINEA });
+        y += 18;
       });
-      y = Math.max(y + 56, yy + 6);
-    } else y += 56;
-    if (c.cuenta && y + 30 < LIMITE) {
-      doc.parrafo('Puede pagar por transferencia a ' + c.cuenta + (u.referencia ? ', con la referencia ' + u.referencia : '') + '.',
-        M, y + 8, ancho, { tam: 9, color: TINTA2 });
+      doc.texto('Total por pagar', M + 8, y + 14, { tam: 10, negrita: true, color: MAL });
+      doc.texto(m2(e.final), M + ancho - 8, y + 14, { tam: 10, negrita: true, color: MAL, alinear: 'der' });
+      y += 34;
+    } else {
+      doc.texto(favor ? 'Este saldo a favor se aplica a los siguientes meses. ¡Gracias por su pago!' : 'La casa está al corriente. ¡Gracias por su pago!', M, y, { tam: 9.5, color: BIEN, negrita: true });
+      y += 20;
     }
-    pie(doc, 'Estado de cuenta de la casa ' + u.clave + ' · generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.');
+    if (c.cuenta && debe) {
+      if (y + 44 > LIMITE) { hojaSig(); y += 8; }
+      doc.rect(M, y, ancho, 40, { relleno: SUAVE, radio: 5 });
+      doc.texto('CÓMO PAGAR', M + 12, y + 14, { tam: 6.8, negrita: true, color: ACENTO });
+      doc.texto(recortar(doc, 'Transferencia a ' + c.cuenta + (u.referencia ? ', con la referencia ' + u.referencia : '') + '.', ancho - 24, { tam: 9.5 }), M + 12, y + 28, { tam: 9.5, color: TINTA });
+    }
+    // el pie, con el número de hoja, en todas las hojas de esta casa
+    var total = doc.paginas.length - hoja1;
+    for (var k = 0; k < total; k++) {
+      doc.ops = doc.paginas[hoja1 + k];
+      pie(doc, 'Estado de cuenta de la casa ' + u.clave + ' · generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + (total > 1 ? ' · hoja ' + (k + 1) + ' de ' + total : '') + '.');
+    }
     return Promise.resolve({ doc: doc, nombre: CC.PDF.nombreArchivo('Estado de cuenta Casa ' + u.clave + ' ' + rango) });
   }
 
+  /* ---------- Resumen bancario (Mallorca, 22-dic-2026) ----------
+   * Una hoja por cuenta con los apartados que ya conocen; con varias cuentas, primero la tabla de todas. */
+  function resumenBancario(ids, desde, hasta) {
+    return cargarLogo().then(function (logo) {
+      hasta = hasta || desde;
+      var H = CC.Historico, m2 = CC.fmt.money2, per = H.etiqueta(desde, hasta);
+      var lista = ids.map(function (id) { return CC.Model.resumenCuenta(id, desde, hasta); });
+      var doc = CC.PDF.nuevo({ titulo: 'Resumen bancario ' + per }), ancho = doc.ancho - 2 * M, primera = true;
+      var signo = function (n) { return n === null ? 'sin dato' : m2(n); };
+      var color = function (n) { return n < -0.005 ? MAL : BIEN; };
+      function hojaNueva(titulo) {
+        if (!primera) doc.nuevaPagina();
+        primera = false;
+        var y = encabezado(doc, titulo, per, CC.per.hoyISO(), logo) + 26;
+        return y;
+      }
+      if (lista.length > 1) {
+        var y = hojaNueva('Resumen bancario');
+        doc.texto('Resumen bancario', doc.ancho / 2, y, { tam: 15, negrita: true, color: TINTA, alinear: 'centro' });
+        doc.texto(H.rango(desde, hasta), doc.ancho / 2, y + 16, { tam: 9.5, color: GRIS, alinear: 'centro' });
+        y += 34;
+        var X = [M + 238, M + 322, M + 402, M + 466, M + ancho - 8];
+        doc.rect(M, y, ancho, 20, { relleno: SUAVE });
+        doc.texto('CUENTA', M + 8, y + 13, { tam: 6.8, negrita: true, color: ACENTO });
+        ['SALDO INICIAL', 'INGRESOS BANCARIOS', 'EGRESOS BANCARIOS', 'FLUJO', 'SALDO FINAL'].forEach(function (t, i) {
+          doc.texto(t, X[i], y + 13, { tam: 6.3, negrita: true, color: ACENTO, alinear: 'der' });
+        });
+        y += 20;
+        lista.forEach(function (r) {
+          doc.texto(recortar(doc, r.nombre, 160, { tam: 9, negrita: true }), M + 8, y + 14, { tam: 9, negrita: true, color: TINTA });
+          [[r.inicial, TINTA], [r.entradas, BIEN], [r.salidas, MAL], [r.flujo, TINTA], [r.final, TINTA]].forEach(function (v, i) {
+            doc.texto(signo(v[0]), X[i], y + 14, { tam: 8.5, negrita: i === 4, color: v[1], alinear: 'der' });
+          });
+          doc.linea(M, y + 21, M + ancho, y + 21, { grosor: 0.4, color: LINEA });
+          y += 21;
+        });
+        var tot = function (k) { return lista.some(function (r) { return r[k] === null; }) ? null : lista.reduce(function (a, r) { return a + r[k]; }, 0); };
+        doc.texto('Total', M + 8, y + 15, { tam: 9.5, negrita: true, color: TINTA });
+        doc.texto(signo(tot('inicial')), X[0], y + 15, { tam: 9, negrita: true, color: TINTA, alinear: 'der' });
+        doc.texto(signo(tot('final')), X[4], y + 15, { tam: 9, negrita: true, color: color(tot('final') || 0), alinear: 'der' });
+        if (lista[0].aviso) doc.parrafo(lista[0].aviso, M, y + 40, ancho, { tam: 8, color: GRIS });
+        pie(doc, 'Resumen bancario · ' + per + ' · generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.');
+      }
+      lista.forEach(function (r) {
+        var y = hojaNueva('Resumen bancario de cuenta'), medio = (ancho - 14) / 2;
+        // renglones más juntos si la cuenta trae muchos conceptos, para que quepa en una hoja
+        var n = Math.max(r.ingresos.length, r.egresos.length) + Math.max(r.traspasosEntran.length, r.traspasosSalen.length);
+        var alto = Math.max(8, Math.min(17, 350 / Math.max(1, n + 4))), letra = Math.min(9, alto * 0.74);
+        function tabla(x, y0, w, titulo, filas, etq, total, col) {
+          var y1 = y0;
+          doc.rect(x, y1, w, 17, { relleno: SUAVE });
+          doc.texto(titulo.toUpperCase(), x + 8, y1 + 11.5, { tam: 7, negrita: true, color: ACENTO });
+          y1 += 17;
+          filas.forEach(function (f) {
+            doc.texto(recortar(doc, f.concepto, w - 92, { tam: letra }), x + 8, y1 + alto * 0.7, { tam: letra, color: TINTA });
+            doc.texto(m2(f.total), x + w - 8, y1 + alto * 0.7, { tam: letra, color: TINTA, alinear: 'der' });
+            doc.linea(x, y1 + alto, x + w, y1 + alto, { grosor: 0.3, color: LINEA });
+            y1 += alto;
+          });
+          doc.texto(etq, x + 8, y1 + 12, { tam: 9, negrita: true, color: TINTA });
+          doc.texto(m2(total), x + w - 8, y1 + 12, { tam: 9, negrita: true, color: col, alinear: 'der' });
+          doc.linea(x, y1 + 18, x + w, y1 + 18, { grosor: 0.6, color: LINEA });
+          return y1 + 18;
+        }
+        function seccion(t) { doc.texto(t.toUpperCase(), M, y, { tam: 9, negrita: true, color: TINTA }); y += 8; }
+        function saldo(t, v) {
+          doc.texto(t + ':', M, y, { tam: 10.5, negrita: true, color: TINTA });
+          doc.texto(signo(v), M + doc.medir(t + ':', { tam: 10.5, negrita: true }) + 5, y, { tam: 10.5, negrita: true, color: color(v || 0) });
+        }
+        doc.texto(r.nombre, doc.ancho / 2, y, { tam: 16, negrita: true, color: TINTA, alinear: 'centro' });
+        doc.texto(H.rango(desde, hasta), doc.ancho / 2, y + 16, { tam: 9.5, color: GRIS, alinear: 'centro' });
+        y += 40; saldo('Saldo inicial', r.inicial); y += 24;
+        seccion('Movimientos financieros');
+        y = Math.max(tabla(M, y, medio, 'Ingresos', r.ingresos, 'Subtotal', r.totalIngresos, BIEN),
+          tabla(M + medio + 14, y, medio, 'Egresos', r.egresos, 'Subtotal', r.totalEgresos, MAL)) + 22;
+        seccion('Traspasos');
+        y = Math.max(tabla(M, y, medio, 'Ingresos desde cuentas', r.traspasosEntran, 'Subtotal', r.totalTraspasosEntran, BIEN),
+          tabla(M + medio + 14, y, medio, 'Egresos hacia cuentas', r.traspasosSalen, 'Subtotal', r.totalTraspasosSalen, MAL)) + 22;
+        seccion('Total');
+        var tercio = (ancho - 20) / 3, y0 = y;
+        tabla(M, y0, tercio, 'Ingresos bancarios', [], 'Total', r.entradas, BIEN);
+        tabla(M + tercio + 10, y0, tercio, 'Egresos bancarios', [], 'Total', r.salidas, MAL);
+        y = tabla(M + 2 * (tercio + 10), y0, tercio, 'Flujo', [], 'Total', r.flujo, color(r.flujo)) + 26;
+        saldo('Saldo final', r.final);
+        if (r.aviso) doc.parrafo(r.aviso, M, y + 18, ancho, { tam: 7.5, color: GRIS });
+        pie(doc, 'Resumen bancario de ' + r.nombre + ' · ' + per + ' · generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.');
+      });
+      return { doc: doc, nombre: CC.PDF.nombreArchivo('Resumen bancario ' + (lista.length === 1 ? lista[0].nombre + ' ' : '') + per) };
+    });
+  }
+
   /** El mensaje que acompaña al estado de cuenta en WhatsApp. */
-  function textoEstadoCuenta(unidadId, desde, hasta) {
+  function textoEstadoCuenta(unidadId, desde, hasta, nombre) {
     var u = CC.Store.unidad(unidadId) || {};
     var c = CC.Store.condominio();
     var e = CC.Model.estadoCuentaCasa(unidadId, desde, hasta);
-    var quien = (u.propietario || '').split(' ')[0];
-    var l = ['Hola ' + quien + ', le compartimos el estado de cuenta de la casa ' + u.clave + ' (' +
+    var quien = nombre === undefined ? (u.propietario || '').split(' ')[0] : nombre;
+    var l = ['Hola' + (quien ? ' ' + quien : '') + ', le compartimos el estado de cuenta de la casa ' + u.clave + ' (' +
       (desde === hasta ? CC.fmt.periodo(desde) : CC.fmt.periodo(desde) + ' a ' + CC.fmt.periodo(hasta)) + ').', ''];
     if (e.pendientes.length) {
       l.push('Pendiente:');
@@ -493,6 +665,70 @@ CC.Comprobantes = (function () {
     } else l.push(e.final < -0.005 ? 'Tiene ' + CC.fmt.money2(-e.final) + ' a favor.' : 'Está al corriente. ¡Gracias!');
     l.push('', (c.administrador || 'La administración') + ', ' + c.nombre + '.');
     return l.join('\n');
+  }
+
+  /* ---------- Estado financiero para mandar (carta) ----------
+   * Los mismos números del reporte «Estado de resultados», de un mes o acumulado. De los cheques solo va el total. */
+  function estadoFinanciero(desde, hasta) {
+    return cargarLogo().then(function (logo) {
+      var r = CC.Model.resultadosCompletos(desde, hasta, null), f = r.financiero, H = CC.Historico, per = H.etiqueta(desde, hasta), m2 = CC.fmt.money2;
+      var doc = CC.PDF.nuevo({ titulo: 'Estado financiero ' + per }), ancho = doc.ancho - 2 * M, LIMITE = doc.alto - 60, y = 0, primera = true;
+      var signo = function (n) { return n === null || n === undefined ? 'sin dato' : (n < -0.005 ? '-' : '') + m2(Math.abs(n)); };
+      var pct = function (n) { return f.ingresos ? (n / f.ingresos * 100).toFixed(2) + '%' : ''; };
+      // los renglones se juntan un poco para que el mes quepa en una hoja
+      var grupos = [r.fijos, r.variables, r.otros].filter(function (g) { return g.length; });
+      var cuantos = r.ingresos.length + 2 + grupos.reduce(function (a, g) { return a + g.length + 2; }, 0) + 10;
+      var ALTO = Math.max(11, Math.min(16, (LIMITE - 205) / cuantos));
+      var X = M + ancho - 78, Z = M + ancho - 8;
+      function hoja() {
+        if (!primera) { pie(doc, 'Estado financiero · ' + per + '.'); doc.nuevaPagina(); }
+        y = encabezado(doc, 'Estado financiero', per, CC.per.hoyISO(), logo) + 24;
+        primera = false;
+      }
+      function renglon(t, n, p, o) {
+        o = o || {};
+        var alto = o.alto || ALTO;
+        if (y + alto > LIMITE) hoja();
+        if (o.fondo) doc.rect(M, y, ancho, alto, { relleno: o.fondo });
+        var e = { tam: o.tam || 9, negrita: !!o.negrita, color: o.color || TINTA };
+        doc.texto(recortar(doc, t, ancho - 190, e), M + (o.sangria || 8), y + alto * 0.68, e);
+        if (n !== null) doc.texto(n, X, y + alto * 0.68, Object.assign({}, e, { alinear: 'der' }));
+        if (p) doc.texto(p, Z, y + alto * 0.68, { tam: 8, color: GRIS, alinear: 'der' });
+        if (!o.fondo) doc.linea(M, y + alto, M + ancho, y + alto, { grosor: 0.3, color: LINEA });
+        y += alto;
+      }
+      function titulo(t) { if (y + 50 > LIMITE) hoja(); renglon(t.toUpperCase(), null, '', { fondo: SUAVE, negrita: true, tam: 7.5, color: ACENTO }); }
+      hoja();
+      doc.texto(desde === hasta ? 'Estado de resultados mensual' : 'Estado de resultados acumulado', doc.ancho / 2, y, { tam: 15, negrita: true, color: TINTA, alinear: 'centro' });
+      doc.texto(H.rango(desde, hasta), doc.ancho / 2, y + 15, { tam: 9.5, color: GRIS, alinear: 'centro' });
+      y += 30;
+      titulo('Ingresos');
+      r.ingresos.forEach(function (c) { renglon(c.concepto, m2(c.total), pct(c.total), { sangria: 18 }); });
+      renglon('Total de ingresos', m2(r.totalIngresos), f.ingresos ? '100.00%' : '', { negrita: true, color: BIEN });
+      y += 8;
+      [['Gastos fijos', r.fijos, r.totalFijos], ['Gastos variables', r.variables, r.totalVariables], ['Otros gastos', r.otros, r.totalOtros]].forEach(function (g) {
+        if (!g[1].length) return;
+        titulo(g[0]);
+        g[1].forEach(function (c) { renglon(c.concepto, m2(c.total), pct(c.total), { sangria: 18 }); });
+        renglon('Total ' + g[0].toLowerCase(), m2(g[2]), pct(g[2]), { negrita: true });
+        y += 8;
+      });
+      renglon('Total de egresos', m2(r.totalEgresos), pct(r.totalEgresos), { negrita: true, color: MAL });
+      y += 12;
+      if (y + ALTO * 7 + 22 > LIMITE) hoja();
+      titulo('Resumen financiero');
+      renglon('Saldo inicial', signo(f.inicial), '');
+      renglon('Ingresos', m2(f.ingresos), '', { color: BIEN });
+      renglon('Egresos', m2(f.egresos), '', { color: MAL });
+      renglon('Flujo', signo(f.flujo), '');
+      if (Math.abs(f.traspasos || 0) > 0.005) renglon('Traspasos entre cuentas', signo(f.traspasos), '');
+      renglon('Saldo final', signo(f.final), '', { negrita: true, tam: 11, alto: 22, fondo: ACENTO, color: '#FFFFFF' });
+      var q = hasta.split('-'), fin = hasta + '-' + String(new Date(Number(q[0]), Number(q[1]), 0).getDate()).padStart(2, '0');
+      var sin = CC.Model.chequesEnCirculacion(fin, null).reduce(function (a, c) { return a + c.monto; }, 0);
+      if (sin > 0.005) renglon('Informativo: cheques girados sin cobrar, ya restados del saldo final', m2(sin), '', { tam: 8, color: GRIS });
+      pie(doc, 'Estado financiero · ' + per + ' · generado el ' + CC.fmt.fechaCorta(CC.per.hoyISO()) + '.');
+      return { doc: doc, nombre: CC.PDF.nombreArchivo('Estado financiero ' + per) };
+    });
   }
 
   /* ---------- Hoja de arranque (carta, para firmar) ---------- */
@@ -727,11 +963,14 @@ CC.Comprobantes = (function () {
       var archivo = r.doc.archivo(r.nombre);
       var tactil = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
       function respaldo() {
-        r.doc.descargar(r.nombre);
+        CC.Vista.copiarPDF(archivo).then(abrirChat);
+      }
+      function abrirChat(copia) {
+        if (!copia) r.doc.descargar(r.nombre);
         var enlace = 'https://wa.me/' + telWa(telefono) + '?text=' + encodeURIComponent(texto);
         if (CC.Demo && CC.Demo.activo()) CC.Demo.conNumero(function (n) { CC.Demo.abrir(enlace, n); });
         else if (telWa(telefono)) window.open(enlace, '_blank', 'noopener');
-        CC.ui.toast('PDF descargado. Adjúntalo en el chat que se abrió.', 'good');
+        CC.ui.toast(copia && copia.copiado ? 'El PDF ya está copiado: da Ctrl + V en el chat y envíalo' : 'PDF descargado. Adjúntalo en el chat que se abrió.', 'good');
       }
       if (tactil && navigator.canShare && navigator.canShare({ files: [archivo] })) {
         return navigator.share({ files: [archivo], title: r.nombre, text: texto }).catch(function (err) {
@@ -750,10 +989,15 @@ CC.Comprobantes = (function () {
     textoReciboPago: textoReciboPago,
     reciboEgreso: reciboEgreso,
     reciboIngreso: reciboIngreso,
+    reciboHistorico: reciboHistorico,
+    deMovimiento: deMovimiento,
     hojaArranque: hojaArranque,
     actaEntrega: actaEntrega,
     polizaTraspaso: polizaTraspaso,
     estadoCuenta: estadoCuenta,
+    estadosJuntos: estadosJuntos,
+    estadoFinanciero: estadoFinanciero,
+    resumenBancario: resumenBancario,
     textoEstadoCuenta: textoEstadoCuenta,
     convenio: convenio,
     descargar: descargar,

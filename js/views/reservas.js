@@ -295,7 +295,7 @@ CC.vistas.reservas = {
   },
 
   apartar: function () { formularioReserva({ fecha: diaReservas || CC.per.hoyISO() }); },
-  imprimir: function () { window.print(); },
+  imprimir: function () { CC.Vista.pantalla(); },
 
   /* para el portal del residente y la ficha de la casa */
   formulario: formularioReserva,

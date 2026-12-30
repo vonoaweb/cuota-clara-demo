@@ -161,7 +161,7 @@ function formularioConvenio(unidadId, periodo) {
     'Al registrar cada pago se marca como abono al convenio y aquí se ve cuánto lleva.</p>' +
     '<div class="formgrid">' +
     '<label class="field"><span class="field__lab">Adeudo a convenir</span>' +
-    '<input class="input num" id="vAdeudo" type="number" min="0" step="0.01" value="' + esc(adeudo.toFixed(2)) + '">' +
+    '<input class="input num" id="vAdeudo" type="text" inputmode="decimal" data-monto value="' + esc(adeudo.toFixed(2)) + '">' +
     '<span class="field__hint">' + (s.desde ? 'Debe desde ' + esc(CC.fmt.periodo(s.desde).toLowerCase()) : 'Saldo actual') + '</span></label>' +
     '<label class="field"><span class="field__lab">Parcialidades</span>' +
     '<select class="input" id="vN">' + [2, 3, 4, 5, 6, 8, 10, 12].map(function (k) {
@@ -284,7 +284,7 @@ function convenioHTML(e) {
 }
 
 CC.vistas.adeudos = {
-  titulo: 'Adeudos',
+  titulo: 'Morosos vigentes',
   sub: function (ctx) {
     var l = CC.Model.deudores(ctx.periodo);
     if (!l.length) return 'Nadie tiene pagos vencidos';

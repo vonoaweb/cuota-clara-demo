@@ -122,6 +122,20 @@ CC.vistas.portal = {
         '</div>');
     }
 
+    /* --- Buzón: reportar un problema y ver cómo van sus reportes --- */
+    if (CC.vistas.buzon) {
+      var misRep = CC.vistas.buzon.delaCasa(u.id).slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).slice(0, 5);
+      var NOMR = { activo: 'Recibido', pendiente: 'En proceso', resuelto: 'Resuelto', cancelado: 'Cerrado' };
+      out.push('<div class="panelbox"><div class="panelbox__head"><h3>Quejas y reportes</h3>' +
+        '<button class="btn btn--sm" id="btnReportePortal">' + CC.ui.icono('buzon', 'i--sm') + ' Reportar un problema</button></div>' +
+        (misRep.length ? '<ul class="reslista">' + misRep.map(function (t) {
+          return '<li><span><b>' + esc(CC.vistas.buzon.folio(t)) + '</b> · ' + esc(t.categoria || '') + '<br><small class="muted">' + esc(t.comentario || '') + '</small></span>' +
+            '<span>' + esc(NOMR[t.estado] || 'Recibido') + '</span></li>';
+        }).join('') + '</ul>'
+          : '<div class="empty"><strong>No has hecho reportes</strong><p>Ruido, mascotas, una lámpara fundida: repórtalo y te avisamos cuando quede.</p></div>') +
+        '</div>');
+    }
+
     /* --- Canchas: lo que tiene apartado y botón para apartar --- */
     if (CC.Store.amenidades().length) {
       var prox = CC.Model.proximasReservas(u.id);
@@ -232,6 +246,8 @@ CC.vistas.portal = {
     raiz.querySelectorAll('[data-recportal]').forEach(function (b) {
       b.onclick = function () { CC.Comprobantes.descargar(CC.Comprobantes.reciboPago(b.getAttribute('data-recportal'))); };
     });
+    var rep = raiz.querySelector('#btnReportePortal');
+    if (rep) rep.onclick = function () { CC.vistas.buzon.reportar(unidadPortal, 'portal'); };
     var vis = raiz.querySelector('#btnVisitaPortal');
     if (vis) vis.onclick = function () { CC.vistas.visitas.avisar(unidadPortal); };
     var apartar = raiz.querySelector('#btnApartarPortal');

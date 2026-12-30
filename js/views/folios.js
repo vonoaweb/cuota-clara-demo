@@ -42,14 +42,14 @@ function seriesFolios() {
       pre: 'I-', nombre: 'Recibos de ingreso', uno: 'Recibo de ingreso', contador: meta.folioIngreso,
       docs: CC.Store.ingresos().map(function (i) {
         return { tipo: 'ingreso', id: i.id, n: i.folio, fecha: i.fecha, quien: i.nombre || casa(i.unidadId), monto: i.monto,
-          concepto: i.concepto, cancelado: !!i.cancelado, motivo: '', corr: (i.historial || []).length };
+          concepto: i.concepto, cancelado: !!i.cancelado, motivo: i.motivoCancelacion || '', corr: (i.historial || []).length };
       })
     },
     {
       pre: 'T-', nombre: 'Traspasos entre cuentas', uno: 'Traspaso', contador: meta.folioTraspaso,
       docs: CC.Store.traspasos().map(function (t) {
         return { tipo: 'traspaso', id: t.id, n: t.folio, fecha: t.fecha, quien: cuenta(t.de) + ' → ' + cuenta(t.a), monto: t.monto,
-          concepto: t.nota || 'Traspaso', cancelado: !!t.cancelado, motivo: '', corr: (t.historial || []).length };
+          concepto: t.nota || 'Traspaso', cancelado: !!t.cancelado, motivo: t.motivoCancelacion || '', corr: (t.historial || []).length };
       })
     },
     {
@@ -60,6 +60,12 @@ function seriesFolios() {
       })
     }
   ].map(function (s) {
+    // Los de casas de prueba eliminadas: el número sigue ocupado y se dice por qué
+    CC.Store.foliosBaja().forEach(function (b) {
+      if (b.pre !== s.pre) return;
+      s.docs.push({ tipo: 'baja', id: null, n: b.folio, fecha: b.fecha, quien: 'Casa ' + b.clave, monto: b.monto,
+        concepto: 'De una casa de prueba que se eliminó', cancelado: true, motivo: 'Casa de prueba eliminada el ' + CC.fmt.fechaCorta(b.baja), corr: 0 });
+    });
     // Del 1 al último folio dado: cuáles faltan y cuáles se repiten
     var veces = {}, max = Number(s.contador) || 0;
     s.docs.forEach(function (d) {
@@ -103,11 +109,11 @@ function pdfDeFolio(d) {
 
 /** Las líneas de la bitácora que pasan el filtro, la más reciente primero. */
 function lineasBitacora() {
-  var f = filtroBitacora, t = f.texto.trim().toLowerCase();
+  var f = filtroBitacora;
   return CC.Store.bitacora().slice().reverse().filter(function (b) {
     if (f.quien === 'nadie' && b.por) return false;
     if (f.quien !== 'todos' && f.quien !== 'nadie' && (!b.por || b.por.id !== f.quien)) return false;
-    return !t || (b.accion + ' ' + b.detalle + ' ' + (b.por ? b.por.nombre : '')).toLowerCase().indexOf(t) >= 0;
+    return CC.ui.coincide(b.accion + ' ' + b.detalle + ' ' + (b.por ? b.por.nombre : ''), f.texto);
   });
 }
 
@@ -198,8 +204,7 @@ CC.vistas.folios = {
       personas.map(function (u) {
         return '<option value="' + esc(u.id) + '"' + (filtroBitacora.quien === u.id ? ' selected' : '') + '>' + esc(u.nombre) + (u.activo ? '' : ' (de baja)') + '</option>';
       }).join('') + '<option value="nadie"' + (filtroBitacora.quien === 'nadie' ? ' selected' : '') + '>Sin usuario (antes de las contraseñas)</option></select>' +
-      '<label class="search"><svg class="i"><use href="#i-buscar"/></svg><input class="input input--sm" id="bTexto" value="' + esc(filtroBitacora.texto) +
-      '" placeholder="Buscar: canceló, casa 12, E-0007…" autocomplete="off"></label></div>' +
+      CC.ui.cajaBuscar('bTexto', filtroBitacora.texto, 'Buscar: canceló, casa 12, E-0007…', 'search--sm') + '</div>' +
       (todas.length
         ? '<div class="tablewrap"><table class="ledger"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué hizo</th><th>Detalle</th></tr></thead><tbody>' +
           todas.slice(0, MAX).map(function (b) {
@@ -219,11 +224,11 @@ CC.vistas.folios = {
   montar: function (raiz, ctx, redibujar) {
     var esc = CC.ui.esc;
     raiz.querySelector('#bQuien').onchange = function () { filtroBitacora.quien = this.value; redibujar(); };
-    var bt = raiz.querySelector('#bTexto'), espera = null;
-    bt.oninput = function () {
+    var espera = null;
+    CC.ui.conectarBuscar(raiz, 'bTexto', function (val) {
       clearTimeout(espera);
-      espera = setTimeout(function () { filtroBitacora.texto = bt.value; redibujar(true); }, 250);
-    };
+      espera = setTimeout(function () { filtroBitacora.texto = val; redibujar(true); }, 220);
+    });
     if (ctx.param) {
       var ancla = raiz.querySelector('#' + ctx.param);
       if (ancla) setTimeout(function () { ancla.scrollIntoView({ block: 'start' }); }, 60);
@@ -254,7 +259,7 @@ CC.vistas.folios = {
             '; lo que decía antes queda en su historial.</p>' : '') +
           '<div class="recibo__tot"><span>Monto en el sistema</span><strong>' + esc(CC.fmt.money2(d.monto)) + '</strong></div>' +
           '<div class="recibo__acciones noprint">' +
-          (d.tipo === 'pago' && d.cancelado ? '' : '<button class="btn btn--sm btn--soft" data-fpdf="' + i + '">' +
+          (d.tipo === 'baja' || (d.tipo === 'pago' && d.cancelado) ? '' : '<button class="btn btn--sm btn--soft" data-fpdf="' + i + '">' +
             CC.ui.icono('imprimir', 'i--sm') + ' Descargar PDF</button>') +
           (d.tipo === 'egreso' ? '<button class="btn btn--sm btn--ghost" data-fabrir="' + i + '">' + (d.cancelado ? 'Ver' : 'Ver o corregir') + '</button>' : '') +
           (d.unidadId ? '<a class="btn btn--sm btn--ghost" href="#/unidad/' + esc(d.unidadId) + '">Ver la casa</a>' : '') +

@@ -116,19 +116,33 @@ CC.Importar = (function () {
   }
 
   /** Lee el archivo que eligió la persona y devuelve sus renglones. */
+  /** Una tabla HTML (el "Excel" que bajan muchos sistemas web) -> renglones; si hay varias, la más grande. */
+  function leerTablaHTML(texto) {
+    var doc = new DOMParser().parseFromString(texto, 'text/html');
+    var tablas = Array.prototype.slice.call(doc.querySelectorAll('table'));
+    var mejor = tablas.sort(function (x, y) { return y.rows.length - x.rows.length; })[0];
+    if (!mejor) return [];
+    return Array.prototype.map.call(mejor.rows, function (tr) {
+      return Array.prototype.map.call(tr.cells, function (td) { return (td.textContent || '').replace(/\s+/g, ' ').trim(); });
+    }).filter(function (f) { return f.some(function (x) { return x !== ''; }); });
+  }
+
   function leer(archivo) {
     var nombre = (archivo.name || '').toLowerCase();
-    if (/\.xls$/.test(nombre)) {
-      return Promise.reject(new Error('Ese es el formato viejo de Excel (.xls). Ábrelo en Excel y guárdalo como .xlsx o CSV.'));
-    }
     if (/\.pdf$/.test(nombre)) {
       return Promise.reject(new Error('El PDF no se puede leer. En la banca en línea descarga los movimientos en Excel o CSV.'));
     }
     return archivo.arrayBuffer().then(function (buf) {
       var b = new Uint8Array(buf);
       if (b[0] === 0x50 && b[1] === 0x4B) return leerXLSX(buf);     // "PK": es un zip (xlsx)
+      // .xls de verdad (formato viejo de Excel): no se puede leer sin Excel
+      if (b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0) {
+        throw new Error('Ese es el formato viejo de Excel (.xls). Ábrelo en Excel y guárdalo como .xlsx o CSV.');
+      }
       var texto = new TextDecoder('utf-8').decode(b);
-      if (texto.indexOf('�') >= 0) texto = new TextDecoder('windows-1252').decode(b);
+      if (texto.indexOf('\uFFFD') >= 0) texto = new TextDecoder('windows-1252').decode(b);
+      // Muchos sistemas en línea (CondoVive entre ellos) bajan "Excel" que en realidad es una tabla de página web
+      if (/<table[\s>]/i.test(texto)) return leerTablaHTML(texto);
       return partirCSV(texto);
     });
   }

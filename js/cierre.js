@@ -59,9 +59,8 @@ CC.Cierre = (function () {
         r.sinRevisar.length ? 'Se revisan en Egresos → Revisar egresos' : '') +
       linea(!r.sinComprobante.length, r.sinComprobante.length ? r.sinComprobante.length + ' egresos sin comprobante' : 'Todos los egresos tienen comprobante',
         r.sinComprobante.length ? r.sinComprobante.slice(0, 6).map(function (g) { return 'E-' + String(g.folioE).padStart(4, '0'); }).join(', ') : '') +
-      linea(!!r.arqueo, r.arqueo ? 'Caja chica contada el ' + esc(CC.fmt.fechaCorta(r.arqueo.fecha)) +
-        (Math.abs(r.arqueo.diferencia || 0) < 0.005 ? ': cuadró' : ': diferencia de ' + esc(CC.fmt.money2(r.arqueo.diferencia))) : 'No se contó la caja chica este mes',
-        r.arqueo ? '' : 'Se cuenta en Banco y caja → Arqueo de caja') +
+      (r.arqueo ? linea(Math.abs(r.arqueo.diferencia || 0) < 0.005, 'Caja chica contada el ' + esc(CC.fmt.fechaCorta(r.arqueo.fecha)) +
+        (Math.abs(r.arqueo.diferencia || 0) < 0.005 ? ': cuadró' : ': diferencia de ' + esc(CC.fmt.money2(r.arqueo.diferencia))), '') : '') +
       linea(!r.porPagar.length, r.porPagar.length ? r.porPagar.length + ' egresos siguen por pagar' : 'Sin egresos por pagar') +
       (faltaAnterior ? linea(false, CC.fmt.periodo(anterior) + ' no está cerrado', 'Conviene cerrar los meses en orden') : '') +
       '</ul>' +
@@ -116,7 +115,7 @@ CC.Cierre = (function () {
       '<div class="listo" style="margin-top:14px"><span class="muted">En la caja chica debe haber</span><span class="listo__monto num" style="color:var(--ink)">' +
       esc(CC.fmt.money2(debeCaja)) + '</span></div>' +
       '<div class="formgrid"><label class="field"><span class="field__lab">Lo que se contó hoy, frente a los dos</span>' +
-      '<input class="input num" id="eContado" type="number" min="0" step="0.01"></label></div>' +
+      '<input class="input num" id="eContado" type="text" inputmode="decimal" data-monto></label></div>' +
       '<p class="arqueo__dif" id="eDif"></p>' +
       '<label class="field"><span class="field__lab">Notas (llaves, documentos, pendientes)</span><textarea class="input" id="eNota" rows="3" ' +
       'placeholder="Se entregan las llaves de la caseta, la chequera y la carpeta de facturas"></textarea></label>' +

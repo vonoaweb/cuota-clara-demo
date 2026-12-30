@@ -148,8 +148,7 @@ CC.vistas.visitas = {
     /* --- Bitácora del día --- */
     var t = buscaVisitas.toLowerCase();
     var filas = delDia.filter(function (v) {
-      if (!t) return true;
-      return (v.nombre + ' ' + casaDe(v) + ' ' + (v.placas || '') + ' ' + v.tipo).toLowerCase().indexOf(t) >= 0;
+      return CC.ui.coincide(v.nombre + ' ' + casaDe(v) + ' ' + (v.placas || '') + ' ' + v.tipo, buscaVisitas);
     }).reverse().map(function (v) {
       return '<tr>' +
         '<td class="mono" style="font-size:12px;white-space:nowrap">' + esc(v.entrada || '—') + '</td>' +
@@ -164,8 +163,7 @@ CC.vistas.visitas = {
 
     out.push('<div class="section">' +
       '<div class="section__head noprint" style="align-items:center">' +
-      '<div class="search"><svg class="i"><use href="#i-buscar"/></svg>' +
-      '<input class="input" id="qVisita" type="search" placeholder="Buscar nombre, casa o placas" value="' + esc(buscaVisitas) + '"></div>' +
+      CC.ui.cajaBuscar('qVisita', buscaVisitas, 'Buscar nombre, casa o placas…') +
       '<input class="input input--sm" type="date" id="viDia" value="' + esc(fecha) + '" max="' + esc(hoy) + '" style="width:auto">' +
       '</div>' +
       '<div class="panelbox"><div class="panelbox__head"><h3>Bitácora del ' + esc(fecha === hoy ? 'día de hoy' : CC.vistas.reservas.nombreDia(fecha, true)) + '</h3>' +
@@ -192,13 +190,16 @@ CC.vistas.visitas = {
         CC.ui.toast('Salida registrada');
       };
     });
-    var q = raiz.querySelector('#qVisita');
-    if (q) q.oninput = function () { buscaVisitas = q.value; redibujar(true); };
+    var espVis = null;
+    CC.ui.conectarBuscar(raiz, 'qVisita', function (val) {
+      clearTimeout(espVis);
+      espVis = setTimeout(function () { buscaVisitas = val; redibujar(true); }, 180);
+    });
     var d = raiz.querySelector('#viDia');
     if (d) d.onchange = function () { diaVisitas = d.value || null; redibujar(); };
   },
 
   entrada: function () { formularioVisita('entrada'); },
-  imprimir: function () { window.print(); },
+  imprimir: function () { CC.Vista.pantalla(); },
   avisar: function (unidadId) { formularioVisita('aviso', { unidadId: unidadId }); }
 };

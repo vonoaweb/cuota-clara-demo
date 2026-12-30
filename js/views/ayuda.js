@@ -20,15 +20,19 @@ CC.Ayuda = {
     ['Registrar un gasto con su comprobante', 'Egresos → «Registrar egreso»'],
     ['Pagarle en efectivo a alguien y que firme de recibido', 'Egresos → «Con recibo firmado»'],
     ['Revisar los egresos del mes (comité)', 'Egresos → «Revisar egresos»'],
-    ['Contar la caja chica', 'Banco y caja → «Arqueo de caja» (o el atajo del Panel)'],
     ['Depositar al banco lo que sobró de la caja chica', 'Banco y caja → «Traspaso»'],
     ['Cuadrar con el estado de cuenta del banco', 'Banco y caja → «Conciliar con el banco»'],
     ['Cancelar un pago mal capturado', 'Cobranza → la ✕ junto al pago (pide el motivo; el folio se queda)'],
     ['Corregir o cancelar un egreso', 'Egresos → «Corregir» en el renglón'],
     ['Ver si falta algún folio o quién hizo algo', 'Folios y bitácora'],
     ['Revisar un recibo en papel', 'Folios y bitácora → «Buscar un folio»'],
-    ['Cerrar el mes (comité)', 'Reportes y cierre → «Cerrar el mes»'],
-    ['Cambio de administradora', 'Reportes y cierre → «Entrega-recepción»'],
+    ['Ver cuánto entró y salió por concepto (mantenimiento, recargos, vigilancia…)', 'Reportes → «Mensual» o «Acumulado»'],
+    ['Ver solo lo del banco o solo lo del efectivo', 'Reportes → «Solo banco» / «Solo efectivo»'],
+    ['Buscar cuánto se gastó en algo (vigilancia, jardinero…)', 'Reportes → «Egresos» y escribe en el buscador'],
+    ['Lo que pagó cada casa mes por mes', 'Reportes → «Tabla de cobranza»'],
+    ['Corregir un pago (forma, cuenta, fecha o monto)', 'Cobranza → el lápiz junto al pago'],
+    ['Cerrar el mes (comité)', 'Cierre del mes → «Cerrar el mes»'],
+    ['Cambio de administradora', 'Cierre del mes → «Entrega-recepción»'],
     ['Cambiar la cuota o los recargos', 'Primeros pasos → «Cuota y recargos» (la de una sola casa: Casas → la casa → «Editar»)'],
     ['Poner el logo del condominio', 'Ajustes → Datos del condominio'],
     ['Agregar un usuario o cambiar una contraseña', 'Ajustes → Usuarios y contraseñas'],
@@ -69,7 +73,7 @@ CC.Ayuda = {
       pasos: [
         'Arriba están los atajos: registrar un pago, un egreso, avisar a quien debe, buscar una casa, contar la caja y revisar folios.',
         'Las cifras: lo que hay en banco y caja chica, lo cobrado del mes, lo que falta por cobrar y el resultado.',
-        '«Quién falta de pagar»: toca cualquier renglón para abrir la casa.',
+        '«Casas con adeudo»: toca cualquier renglón para abrir la casa.',
         'Arriba a la derecha se escoge el mes que se quiere ver (Periodo).'
       ]
     },
@@ -80,7 +84,8 @@ CC.Ayuda = {
         'Busca por número o nombre; filtra por las que deben o las que no tienen teléfono o correo.',
         'Toca una casa para ver su estado de cuenta, su historial (pagos, cargos, avisos y notas) y sus botones.',
         'Dentro de la casa: «Registrar pago», «Cargo extra» (casa club, multa), «Avisar adeudo», «Anotar», «Estado de cuenta PDF» y «Editar».',
-        'Para cambiar muchas casas a la vez: Ajustes → «Abrir Primeros pasos» → Las casas → «Ver o corregir».'
+        'Para cambiar muchas casas a la vez: Ajustes → «Abrir Primeros pasos» → Las casas → «Ver o corregir».',
+        'Pestaña «Pagos» de cada casa: el año mes por mes (pagado, adelantado, abonó o debe) y abajo cada pago con su fecha, folio, qué meses cubrió, forma, cuenta y recibo. Con «editar» se corrige la casa, la fecha, el monto o los meses que cubrió, también en los que venían del sistema anterior.'
       ],
       ojo: 'Una casa con pagos o convenio no se puede eliminar: llevan folio. Si tiene cargos, solo la elimina el comité.'
     },
@@ -91,7 +96,8 @@ CC.Ayuda = {
         'Al empezar el mes: «Generar cuotas» crea la cuota de cada casa (el botón dice cuántas faltan).',
         '«Registrar pago»: escoge la casa, palomea los meses que paga y el sistema suma el monto. Pon la forma de pago (efectivo va a la caja chica; transferencia, al banco).',
         'Al guardar sale su recibo con folio P-0001, P-0002…: se baja en PDF o se manda por WhatsApp.',
-        'Si un pago se capturó mal: la ✕ del renglón lo cancela. Pide el motivo, el saldo de la casa se recalcula y el folio se queda tachado.'
+        'Si un pago se capturó mal: la ✕ del renglón lo cancela. Pide el motivo, el saldo de la casa se recalcula y el folio se queda tachado.',
+        '«Pagaron por adelantado»: las casas que ya pagaron meses que no han llegado, hasta cuándo y con qué recibo. Al llegar el mes, esa cuota sale pagada sola.'
       ],
       ojo: 'Los recargos se ponen solos según el día en que se paga (por ejemplo, del 6 al 17: $50; del 18 en adelante: $100).'
     },
@@ -118,25 +124,48 @@ CC.Ayuda = {
       ojo: 'Si se corrige un egreso ya revisado, vuelve a quedar «sin revisar».'
     },
     {
+      id: 'proveedores', titulo: 'Proveedores', donde: 'Menú → Gastos y dinero → Proveedores',
+      para: 'El catálogo de a quién se le paga, con su RFC y todo lo que se le ha pagado.',
+      pasos: [
+        '«Dar de alta proveedor»: solo el nombre es obligatorio; RFC, teléfono, banco y CLABE se pueden llenar después.',
+        'Toca un proveedor para ver sus datos y cada pago con su recibo, y para registrarle un egreso.',
+        '«Dar de baja»: ya no sale al capturar egresos; sus pagos anteriores no cambian.'
+      ]
+    },
+    {
+      id: 'cheques', titulo: 'Cheques', donde: 'Menú → Gastos y dinero → Cheques',
+      para: 'Todos los cheques: girados (el banco todavía no los paga), pagados y cancelados.',
+      pasos: [
+        'Al girar un cheque, regístralo aquí o en Egresos con forma de pago «Cheque».',
+        'Cuenta como egreso y baja el saldo final desde el día en que se gira.',
+        '«Marcar pagado»: pones la fecha en que lo cobraron. Es informativo, no vuelve a mover el saldo.'
+      ]
+    },
+    {
       id: 'caja', titulo: 'Banco y caja', donde: 'Menú → Gastos y dinero → Banco y caja',
       para: 'Cuánto hay en el banco y en la caja chica, con cada movimiento.',
       pasos: [
         'Lo que se cobra en efectivo entra a la caja chica; lo que se paga en efectivo sale de ahí.',
         '«Traspaso»: lo que sobró de la caja se deposita al banco (con la ficha de depósito).',
-        '«Arqueo de caja»: se cuenta el efectivo y el sistema dice si cuadra, si falta o si sobra.',
         '«Conciliar con el banco»: se sube el Excel o CSV del estado de cuenta y el sistema dice qué cuadra, qué falta capturar y qué no aparece en el banco.',
-        '«Otro ingreso»: lo que entra y no es cuota (una tarjeta de acceso, por ejemplo).'
+        '«Otro ingreso»: lo que entra y no es cuota (una tarjeta de acceso, por ejemplo). También está hasta arriba de «Ingresos y egresos».'
       ]
     },
     {
-      id: 'recibos', titulo: 'Recibos firmados', donde: 'Menú → Gastos y dinero → Recibos firmados',
-      para: 'Los egresos pagados en mano con la firma de quien recibió el dinero.',
-      pasos: ['Cada recibo con su folio, su firma y su comprobante. «Descargar PDF» para imprimirlo o mandarlo.']
+      id: 'difusion', titulo: 'Difusión', donde: 'Menú → Avisar → Difusión',
+      para: 'Mandar por WhatsApp o por correo el estado de cuenta de cada casa, un aviso a una sola casa, el estado financiero o un mensaje a los vecinos.',
+      pasos: [
+        '«Estado de cuenta»: escoge a quiénes. «Mandar todos por correo» le manda a cada casa el suyo, con su PDF adjunto. «Mandar uno por uno» abre el chat de cada casa con el mensaje y el PDF ya puestos: revisa y toca enviar. «Todos en un solo PDF» es para imprimir o para el comité.',
+        'La primera vez, conecta el correo de la administración (Ajustes → Correo para enviar). Para WhatsApp, instala la aplicación de WhatsApp para Windows; si no la tienen, el PDF queda copiado y se pega con Ctrl + V.',
+        '«Aviso a una casa»: escoge la casa y lo que le falta (cortar el pasto, pintar la fachada…) y mándaselo solo a ella.',
+        '«Estado financiero»: marca en la lista a quién se le manda. La lista se queda guardada para el próximo mes.',
+        '«Mensaje a los vecinos»: escoge una plantilla o escribe el mensaje, adjunta archivos si hace falta y escoge a quién.'
+      ]
     },
     {
-      id: 'difusion', titulo: 'Difusión', donde: 'Menú → Avisar → Difusión',
-      para: 'Mandar un correo a todos los vecinos, a los dueños, a quienes rentan o a los que deben.',
-      pasos: ['Escoge una plantilla o escribe el mensaje, escoge a quién y se abre tu correo con los destinatarios.']
+      id: 'archivos', titulo: 'Archivos adjuntos', donde: 'Menú → Condominio → Archivos adjuntos',
+      para: 'Guardar contratos, actas, facturas, identificaciones o fotos, y mandarlos por WhatsApp o por correo.',
+      pasos: ['Arrastra el archivo o elígelo y di si es del condominio o de una casa.', 'Para ponerlo en un ingreso o un egreso: Ingresos y egresos → «Adjuntar» en su renglón.', '«Enviar»: escoge la casa y si va por WhatsApp o por correo. El archivo va incluido.']
     },
     {
       id: 'avisos', titulo: 'Avisos', donde: 'Menú → Avisar → Avisos',
@@ -144,7 +173,19 @@ CC.Ayuda = {
       pasos: ['«Publicar aviso»: título, texto y fecha. Se puede quitar cuando ya no aplique.']
     },
     {
-      id: 'reportes', titulo: 'Reportes y cierre', donde: 'Menú → Revisar → Reportes y cierre',
+      id: 'informes', titulo: 'Reportes', donde: 'Menú → Revisar → Reportes',
+      para: 'Los reportes como los de CondoVive: lo que entró y salió, por concepto, de banco o de efectivo.',
+      pasos: [
+        '«Mensual»: ingresos por concepto (mantenimiento, recargos, TAG, renta de casa club…), gastos fijos, variables y otros, con el resumen financiero y el bancario. Toca un concepto para ver cada movimiento.',
+        '«Acumulado»: lo mismo, de enero al mes que escojas arriba.',
+        '«Solo banco» / «Solo efectivo»: para cuadrar con el estado de cuenta del banco o con lo que hay en caja.',
+        '«Ingresos» y «Egresos»: la lista completa; escribe en el buscador (vigilancia, jardinero, casa 12) y te dice cuánto suma.',
+        '«Tabla de cobranza»: lo que pagó cada casa de cada mes del año. «Saldos»: cuánto debe cada casa. «Morosos histórico»: desde cuándo deben.',
+        '«Imprimir» y «Bajar a Excel» sacan lo que estás viendo.'
+      ]
+    },
+    {
+      id: 'reportes', titulo: 'Cierre del mes', donde: 'Menú → Revisar → Cierre del mes',
       para: 'El cierre del mes para la asamblea, los reportes del año y el cierre con candado.',
       pasos: [
         'Escoge el mes arriba (Periodo). «Imprimir» saca el cierre listo para presentar; «Copiar resumen» lo deja para pegar en el grupo.',
@@ -173,6 +214,7 @@ CC.Ayuda = {
       id: 'ajustes', titulo: 'Ajustes', donde: 'Menú → Condominio → Ajustes',
       para: 'Los datos del condominio, las reglas de cobro, las categorías, los usuarios y el respaldo.',
       pasos: [
+        '«Actualizar programa» (abajo en el menú): busca la versión más nueva y la pone sola. También llega sola: cuando hay una, sale un aviso. Tus datos no se tocan.',
         'Datos del condominio y logo: salen en los recibos y estados de cuenta.',
         'Reglas de cobro: día de vencimiento, recargos y avisos.',
         'Categorías de egresos y su presupuesto (fijos, variables y otros).',

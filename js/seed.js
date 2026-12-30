@@ -312,6 +312,7 @@ CC.Seed = (function () {
       amenidades: (P.amenidades || []).map(function (a) { return Object.assign({}, a); }),
       reservas: [],
       visitas: [],
+      tickets: [],
       meta: {
         demo: false, folioRecibo: 0, folioPago: 0, folioCaja: 0, folioConvenio: 0,
         creado: new Date().toISOString(), actualizado: new Date().toISOString()
@@ -903,6 +904,25 @@ CC.Seed = (function () {
       }
     });
 
+    /* --- Buzón de quejas y reportes: unos cuantos, sin tocar el azar (para no mover lo demás del demo) --- */
+    var ticketsDemo = [
+      [3, -1, 'Mascotas', 'Residente', 'Dejan las heces del perro en el andador frente a la casa.', 'activo'],
+      [11, -4, 'Ruido', 'Propietario', 'Música alta después de las 11 de la noche el sábado.', 'pendiente'],
+      [27, -9, 'Alumbrado', 'Residente', 'La lámpara del poste de la esquina no prende.', 'resuelto', 2],
+      [40, -15, 'Estacionamiento', 'Propietario', 'Un auto de visita se estaciona en mi cajón.', 'resuelto', 5],
+      [52, -21, 'Agua', 'Residente', 'Fuga de agua en el área verde junto a la fuente.', 'resuelto', 1]
+    ].filter(function (x) { return unidades[x[0]]; }).map(function (x, k) {
+      var u = unidades[x[0]], fe = CC.per.masDias(hoyISO, x[1]);
+      return {
+        id: 'tk-demo-' + (k + 1), folio: k + 1, fecha: fe, unidadId: u.id, perfil: x[3],
+        quien: x[3] === 'Residente' && u.inquilino ? u.inquilino : u.propietario,
+        categoria: x[2], comentario: x[4], estado: x[5], creado: fe + 'T10:00:00',
+        resuelto: x[5] === 'resuelto' ? CC.per.masDias(fe, x[6]) : null,
+        seguimiento: x[5] === 'activo' ? [] : [{ fecha: CC.per.masDias(fe, 1) + 'T12:00:00', estado: 'pendiente', cambio: 'pendiente', texto: 'Se revisó y se avisó al responsable.' }]
+          .concat(x[5] === 'resuelto' ? [{ fecha: CC.per.masDias(fe, x[6]) + 'T17:00:00', estado: 'resuelto', cambio: 'resuelto', texto: 'Quedó arreglado.' }] : [])
+      };
+    });
+
     return {
       version: 1,
       condominio: cond,
@@ -929,8 +949,9 @@ CC.Seed = (function () {
       amenidades: amenidades,
       reservas: reservas,
       visitas: visitas,
+      tickets: ticketsDemo,
       meta: {
-        demo: true, semilla: SEMILLA, folioRecibo: 0,
+        demo: true, semilla: SEMILLA, folioRecibo: 0, folioTicket: ticketsDemo.length,
         folioConvenio: convenios.length, folioIngreso: nIng, folioTraspaso: nTra,
         creado: new Date().toISOString(), actualizado: new Date().toISOString()
       }

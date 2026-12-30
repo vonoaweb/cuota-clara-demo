@@ -35,7 +35,7 @@ function formularioTraspaso(traspaso) {
       return '<option value="' + esc(c.id) + '"' + ((t.a || 'banco') === c.id ? ' selected' : '') + '>' + esc(c.nombre) + '</option>';
     }).join('') + '</select></label>' +
     '<label class="field"><span class="field__lab">Monto</span>' +
-    '<input class="input num" id="tMonto" type="number" min="0" step="0.01" value="' + esc(nuevo ? saldoCaja.toFixed(2) : t.monto) + '">' +
+    '<input class="input num" id="tMonto" type="text" inputmode="decimal" data-monto value="' + esc(nuevo ? saldoCaja.toFixed(2) : t.monto) + '">' +
     '<span class="field__hint">' + (nuevo ? 'En caja chica hay ' + esc(CC.fmt.money2(saldoCaja)) : '') + '</span></label>' +
     '<label class="field"><span class="field__lab">Fecha</span>' +
     '<input class="input" id="tFecha" type="date" value="' + esc(t.fecha || CC.per.hoyISO()) + '"></label>' +
@@ -76,49 +76,78 @@ function formularioTraspaso(traspaso) {
     });
 }
 
-/** Un ingreso que no es cuota: una tarjeta de acceso, una multa en efectivo. Sale su recibo. */
-function formularioIngreso() {
-  var esc = CC.ui.esc;
+/** ¿Suena a lo que paga una casa? Eso va en "Pago de una casa", para que se descuente de lo que debe. */
+function pareceCuota(texto) {
+  return /mantenimiento|recargo|cuota\s+(de\s+)?(mant|mensual|extra)|anualidad|\bcasa\s*#?\s*\d+/i.test(String(texto || ''));
+}
+/** Un mantenimiento capturado como "otro ingreso" no baja el adeudo de la casa: antes de guardar se pregunta. */
+function preguntarPagoCasa(concepto, fecha, seguir) {
+  var m = /casa\s*#?\s*(\d+)/i.exec(concepto), u = m ? CC.Store.unidades().filter(function (x) { return String(x.clave) === m[1]; })[0] : null;
+  CC.ui.modal('¿Es el pago de una casa?',
+    '<p style="font-size:13.5px;color:var(--ink-2);line-height:1.6">"' + CC.ui.esc(concepto) + '" parece el pago de una casa. Si lo es, regístralo como pago para que se descuente de lo que debe.</p>' +
+    '<div class="formactions"><button type="button" class="btn btn--ghost" id="cqNo">No, es otro ingreso</button>' +
+    '<button type="button" class="btn" id="cqSi">Sí, registrar el pago' + (u ? ' de la casa ' + CC.ui.esc(u.clave) : '') + '</button></div>',
+    function (cuerpo) {
+      cuerpo.querySelector('#cqNo').onclick = function () { CC.ui.cerrarModal(); seguir(); };
+      cuerpo.querySelector('#cqSi').onclick = function () { CC.vistas.cobranza.formularioPago(u ? u.id : null, CC.per.de(fecha)); };
+    });
+}
+
+/** Un ingreso que no es cuota: una tarjeta de acceso, intereses, una renta. Lo básico a la vista; lo demás, en "Más datos". */
+function formularioIngreso(ing) {
+  var esc = CC.ui.esc, x = ing || {};
   var casas = CC.Store.unidades().slice().sort(CC.Model.ordenCasas);
-  var conceptos = ['Venta de tarjeta de acceso', 'Renta de área común', 'Multa', 'Reposición de llave o control', 'Intereses del banco', 'Otro'];
-  CC.ui.modal('Otro ingreso — folio I-' + String((CC.Store.estado().meta.folioIngreso || 0) + 1).padStart(4, '0') + ' (automático)',
+  var conceptos = ['Venta de tarjeta de acceso', 'Renta de área común', 'Multa', 'Reposición de llave o control', 'Intereses del banco'];
+  CC.ui.modal(ing ? 'Editar el ingreso ' + folioI(ing) : 'Registrar ingreso — folio I-' + String((CC.Store.estado().meta.folioIngreso || 0) + 1).padStart(4, '0'),
+    '<label class="field"><span class="field__lab">Concepto</span><input class="input" id="iConcepto" autocomplete="off" value="' + esc(x.concepto || '') + '" placeholder="Escríbelo o escoge uno de abajo"></label>' +
+    '<div class="chips" style="margin:8px 0 14px">' + conceptos.map(function (c) { return '<button type="button" class="chip" data-icon="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') + '</div>' +
     '<div class="formgrid">' +
-    '<label class="field"><span class="field__lab">Concepto</span><input class="input" id="iConcepto" list="listaIng" placeholder="Venta de tarjeta de acceso">' +
-    '<datalist id="listaIng">' + conceptos.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist></label>' +
-    '<label class="field"><span class="field__lab">Quién entrega</span><input class="input" id="iNombre" placeholder="Nombre"></label>' +
-    '<label class="field"><span class="field__lab">Casa (opcional)</span><select class="input" id="iCasa"><option value="">No es de una casa</option>' +
-    casas.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.clave) + ' — ' + esc(u.propietario) + '</option>'; }).join('') + '</select></label>' +
-    '<label class="field"><span class="field__lab">Monto</span><input class="input num" id="iMonto" type="number" min="0" step="0.01"></label>' +
-    '<label class="field"><span class="field__lab">Fecha</span><input class="input" id="iFecha" type="date" value="' + esc(CC.per.hoyISO()) + '"></label>' +
-    '<label class="field"><span class="field__lab">Forma</span><select class="input" id="iForma">' +
-    FORMAS_PAGO.map(function (f) { return '<option>' + f + '</option>'; }).join('') + '</select></label>' +
+    '<label class="field"><span class="field__lab">Monto</span><input class="input num" id="iMonto" type="text" inputmode="decimal" data-monto value="' + esc(x.monto || '') + '" placeholder="0.00"></label>' +
+    '<label class="field"><span class="field__lab">Fecha</span><input class="input" id="iFecha" type="date" value="' + esc(x.fecha || CC.per.hoyISO()) + '"></label>' +
+    '<label class="field"><span class="field__lab">Forma de pago</span><select class="input" id="iForma">' +
+    FORMAS_PAGO.map(function (f) { return '<option' + (f === x.metodo ? ' selected' : '') + '>' + f + '</option>'; }).join('') + '</select></label>' +
     '<label class="field"><span class="field__lab">Entra a</span><select class="input" id="iCuenta">' +
-    CC.Store.cuentas().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === 'caja' ? ' selected' : '') + '>' + esc(c.nombre) + '</option>'; }).join('') +
-    '</select></label>' +
-    '<label class="field"><span class="field__lab">Referencia</span><input class="input mono" id="iRef"></label>' +
-    '</div>' +
-    '<div class="formactions"><button type="button" class="btn btn--ghost" id="iCerrar">Cerrar</button>' +
-    '<button type="button" class="btn" id="iOk">Guardar y descargar recibo</button></div>',
+    CC.Store.cuentas().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === (x.cuenta || 'caja') ? ' selected' : '') + '>' + esc(c.nombre) + '</option>'; }).join('') +
+    '</select></label></div>' +
+    '<details class="imas"><summary class="enlace">Más datos (opcional)</summary><div class="formgrid" style="margin-top:12px">' +
+    '<label class="field"><span class="field__lab">Quién entrega</span><input class="input" id="iNombre" value="' + esc(x.nombre || '') + '" placeholder="Nombre"></label>' +
+    '<label class="field"><span class="field__lab">Casa</span><select class="input" id="iCasa"><option value="">No es de una casa</option>' +
+    casas.map(function (u) { return '<option value="' + esc(u.id) + '"' + (u.id === x.unidadId ? ' selected' : '') + '>' + esc(u.clave) + ' — ' + esc(u.propietario) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="field"><span class="field__lab">Referencia</span><input class="input mono" id="iRef" value="' + esc(x.referencia || '') + '"></label></div></details>' +
+    '<div class="formactions">' + (ing ? '<button type="button" class="btn btn--ghost" id="iQuitar" style="margin-right:auto">Eliminar</button>' : '') +
+    '<button type="button" class="btn btn--ghost" id="iCerrar">Cerrar</button>' +
+    '<button type="button" class="btn" id="iOk">' + (ing ? 'Guardar cambios' : 'Guardar y ver recibo') + '</button></div>',
     function (cuerpo) {
       var q = function (id) { return cuerpo.querySelector('#' + id); };
+      cuerpo.querySelectorAll('[data-icon]').forEach(function (b) {
+        b.onclick = function () { q('iConcepto').value = b.getAttribute('data-icon'); q('iMonto').focus(); };
+      });
       q('iForma').onchange = function () { q('iCuenta').value = q('iForma').value === 'Efectivo' ? 'caja' : 'banco'; };
       q('iCasa').onchange = function () {
         var u = CC.Store.unidad(q('iCasa').value);
         if (u && !q('iNombre').value) q('iNombre').value = u.propietario || '';
       };
       q('iCerrar').onclick = CC.ui.cerrarModal;
+      if (ing) q('iQuitar').onclick = function () { CC.Corregir.eliminar('ingreso', ing.id); };
       q('iOk').onclick = function () {
         var concepto = q('iConcepto').value.trim(), monto = Number(q('iMonto').value);
-        if (!concepto) { CC.ui.toast('Falta el concepto', 'crit'); return; }
-        if (!(monto > 0)) { CC.ui.toast('Captura un monto mayor a cero', 'crit'); return; }
-        var i = CC.Store.agregarIngreso({
+        if (!concepto) { CC.ui.toast('Falta el concepto', 'crit'); q('iConcepto').focus(); return; }
+        if (!(monto > 0)) { CC.ui.toast('Captura un monto mayor a cero', 'crit'); q('iMonto').focus(); return; }
+        var datos = {
           fecha: q('iFecha').value || CC.per.hoyISO(), concepto: concepto, nombre: q('iNombre').value.trim(),
           unidadId: q('iCasa').value || null, monto: monto, metodo: q('iForma').value, cuenta: q('iCuenta').value,
           referencia: q('iRef').value.trim(), categoria: concepto
-        });
-        CC.ui.cerrarModal();
-        CC.Comprobantes.descargar(CC.Comprobantes.reciboIngreso(i.id), true);
-        CC.ui.toast('Ingreso ' + folioI(i) + ' registrado; recibo descargado', 'good');
+        };
+        var guardar = function () {
+          var i;
+          try { i = ing ? CC.Store.editarIngreso(ing.id, datos) : CC.Store.agregarIngreso(datos); }
+          catch (e) { CC.ui.toast((e && e.message) || 'No se pudo guardar', 'crit'); return; }
+          CC.ui.cerrarModal();
+          if (ing) { CC.ui.toast(i ? 'Ingreso ' + folioI(i) + ' corregido' : 'No había nada que cambiar', i ? 'good' : ''); CC.redibujar(); return; }
+          CC.ui.toast('Ingreso ' + folioI(i) + ' registrado', 'good');
+          CC.Vista.recibo('ingreso', i.id);
+        };
+        if (pareceCuota(concepto)) preguntarPagoCasa(concepto, datos.fecha, guardar); else guardar();
       };
     });
 }
@@ -131,7 +160,7 @@ function formularioArqueo() {
     '<div class="listo"><span class="muted">Según lo capturado, en la caja debe haber</span>' +
     '<span class="listo__monto num" style="color:var(--ink)">' + esc(CC.fmt.money2(debe)) + '</span></div>' +
     '<div class="formgrid">' +
-    '<label class="field"><span class="field__lab">Lo que se contó</span><input class="input num" id="aContado" type="number" min="0" step="0.01"></label>' +
+    '<label class="field"><span class="field__lab">Lo que se contó</span><input class="input num" id="aContado" type="text" inputmode="decimal" data-monto></label>' +
     '<label class="field"><span class="field__lab">Quién contó</span><input class="input" id="aQuien" value="' +
     esc(CC.Sesion.usuario() ? CC.Sesion.usuario().nombre : '') + '" placeholder="Tesorero, administración…"></label>' +
     '</div>' +
@@ -168,7 +197,7 @@ function formularioSaldos() {
     '(el saldo del banco y el efectivo de la caja que traían del sistema anterior). A partir de ahí, el sistema suma y resta solo.</p>' +
     '<div class="formgrid">' + CC.Store.cuentas().map(function (c) {
       return '<label class="field"><span class="field__lab">' + esc(c.nombre) + '</span>' +
-        '<input class="input num" type="number" step="0.01" data-cuenta="' + esc(c.id) + '" value="' + esc(c.saldoInicial || 0) + '"></label>';
+        '<input class="input num" type="text" inputmode="decimal" data-monto data-cuenta="' + esc(c.id) + '" value="' + esc(CC.Store.saldoBase(c.id)) + '"></label>';
     }).join('') + '</div>' +
     '<div class="formactions"><button type="button" class="btn btn--ghost" id="sCerrar">Cerrar</button>' +
     '<button type="button" class="btn" id="sOk">Guardar</button></div>',
@@ -318,6 +347,58 @@ function resultado() {
     });
 }
 
+function movsCuentaVista(cuentaId, periodo) {
+  var e = CC.Model.estadoCuentaBanco(cuentaId, periodo);
+  var inicioCC = CC.Store.condominio().inicio || '9999-99';
+  if (periodo >= inicioCC) return e;
+  var mv = CC.Store.movimientosCondoVive && CC.Store.movimientosCondoVive();
+  if (!mv) return e;
+  var usrPorClave = {};
+  CC.Store.unidades().forEach(function (u) { usrPorClave[String(u.clave)] = u.propietario || u.inquilino || ''; });
+  var hist = [];
+  (mv.ingresos || []).forEach(function (x, i) {
+    if (String(x.fecha || '').slice(0, 7) !== periodo || (x.cuenta || 'banco') !== cuentaId) return;
+    var usr = x.casa ? (usrPorClave[String(x.casa)] || '') : '';
+    var quien = x.casa ? 'Casa ' + x.casa + (usr ? ' · ' + usr : '') : '';
+    hist.push({
+      fecha: x.fecha, folio: x.folio || '', tipo: 'hist-ing', historico: true, ref: 'ing-' + i,
+      concepto: (quien ? quien + ' — ' : '') + (x.concepto || 'Ingreso'),
+      categoria: x.forma || '', referencia: '', entra: Number(x.monto) || 0, sale: 0
+    });
+  });
+  (mv.egresos || []).forEach(function (x, i) {
+    if (String(x.fecha || '').slice(0, 7) !== periodo || (x.cuenta || 'banco') !== cuentaId) return;
+    hist.push({
+      fecha: x.fecha, folio: x.folio || '', tipo: 'hist-egr', historico: true, ref: 'egr-' + i,
+      concepto: (x.concepto || 'Egreso') + (x.proveedor ? ' · ' + x.proveedor : ''),
+      categoria: x.categoria || '', referencia: x.forma || '', entra: 0, sale: Number(x.monto) || 0
+    });
+  });
+  (mv.traspasos || []).forEach(function (t) {
+    if (String(t.fecha).slice(0, 7) !== periodo || (t.de !== cuentaId && t.a !== cuentaId)) return;
+    var llega = t.a === cuentaId, otra = CC.Store.cuenta(llega ? t.de : t.a);
+    hist.push({
+      fecha: t.fecha, folio: t.folio || '', tipo: 'traspaso', historico: true, ref: null,
+      concepto: 'Traspaso ' + (llega ? 'de ' : 'a ') + (otra ? otra.nombre : 'otra cuenta') + (t.concepto ? ' · ' + t.concepto : ''),
+      categoria: '', referencia: '', entra: llega ? t.monto : 0, sale: llega ? 0 : t.monto
+    });
+  });
+  // un mes sin movimientos también tiene su saldo de entonces, no el de hoy
+  if (!hist.length && !(mv.ingresos || []).length && !(mv.egresos || []).length) return e;
+  var todos = hist.concat(e.filas).sort(function (a, b) {
+    if (a.fecha !== b.fecha) return a.fecha < b.fecha ? -1 : 1;
+    return (a.sale > 0 ? 1 : 0) - (b.sale > 0 ? 1 : 0);
+  });
+  var rc = CC.Model.resumenCuenta(cuentaId, periodo), sinSaldo = rc.inicial === null || !mv.traspasos, ini = sinSaldo ? 0 : rc.inicial;
+  var saldo = ini, ent = 0, sal = 0;
+  todos.forEach(function (m) {
+    ent += m.entra; sal += m.sale;
+    saldo = Math.round((saldo + m.entra - m.sale) * 100) / 100;
+    m.saldo = saldo;
+  });
+  return { inicial: ini, sinSaldo: sinSaldo, filas: todos, entradas: Math.round(ent * 100) / 100, salidas: Math.round(sal * 100) / 100, final: saldo, historico: true };
+}
+
 CC.vistas.caja = {
   titulo: 'Banco y caja chica',
   sub: function () {
@@ -327,7 +408,6 @@ CC.vistas.caja = {
     return [
       { texto: 'Traspaso', icono: 'gastos', clase: 'btn', accion: 'traspaso' },
       { texto: 'Conciliar con el banco', icono: 'reportes', clase: 'btn btn--ghost', accion: 'conciliar' },
-      { texto: 'Arqueo de caja', icono: 'caja', clase: 'btn btn--ghost', accion: 'arqueo' },
       { texto: 'Otro ingreso', icono: 'mas', clase: 'btn btn--ghost', accion: 'ingreso' }
     ];
   },
@@ -339,24 +419,26 @@ CC.vistas.caja = {
     var cuentas = CC.Store.cuentas();
 
     out.push('<div class="cuentas">' + cuentas.map(function (c) {
-      var e = CC.Model.estadoCuentaBanco(c.id, p);
+      var e = movsCuentaVista(c.id, p);
       return '<button class="cuenta' + (cuentaVista === c.id ? ' is-on' : '') + '" data-vercuenta="' + esc(c.id) + '">' +
         '<span class="cuenta__nom">' + esc(c.nombre) + '</span>' +
         '<strong class="num">' + esc(CC.fmt.money2(CC.Model.saldoCuenta(c.id))) + '</strong>' +
-        '<span class="cuenta__det">' + (c.id === 'caja' ? 'debe haber hoy en efectivo' : 'debe decir el banco hoy') + '</span>' +
-        '<span class="cuenta__mes">' + esc(CC.fmt.periodo(p)) + ': entró <b style="color:var(--good)">' + esc(CC.fmt.money(e.entradas)) +
-        '</b> · salió <b style="color:var(--crit)">' + esc(CC.fmt.money(e.salidas)) + '</b></span></button>';
+        '<span class="cuenta__det">' + (c.id === 'caja' ? 'saldo actual en efectivo' : 'saldo actual en la cuenta') + '</span>' +
+        '<span class="cuenta__mes">' + esc(CC.fmt.periodo(p)) + ': ingresos <b style="color:var(--good)">' + esc(CC.fmt.money(e.entradas)) +
+        '</b> · egresos <b style="color:var(--crit)">' + esc(CC.fmt.money(e.salidas)) + '</b></span></button>';
     }).join('') + '</div>');
 
     var c = CC.Store.cuenta(cuentaVista) || cuentas[0];
-    var e = CC.Model.estadoCuentaBanco(c.id, p);
+    var e = movsCuentaVista(c.id, p);
     var filas = e.filas.map(function (m) {
-      var accion = m.tipo === 'traspaso' ? '<button class="btn btn--sm btn--ghost" data-tras="' + esc(m.id) + '">Editar</button>'
+      var accion = m.historico ? (m.ref ? CC.Historico.boton(m.ref) : '')
+        : m.tipo === 'traspaso' ? '<button class="btn btn--sm btn--ghost" data-tras="' + esc(m.id) + '">Editar</button>'
         : m.tipo === 'egreso' ? '<button class="btn btn--sm btn--ghost" data-egreso="' + esc(m.id) + '">Corregir</button>'
           : m.tipo === 'ingreso' ? '<button class="btn btn--sm btn--ghost" data-ing="' + esc(m.id) + '">Recibo</button>' +
               '<button class="btn btn--sm btn--ghost" data-cancelaring="' + esc(m.id) + '" title="Cancelar este ingreso">' + CC.ui.icono('cerrar', 'i--sm') + '</button>'
             : '<button class="btn btn--sm btn--ghost" data-pago="' + esc(m.id) + '">Recibo</button>';
-      return '<tr' + (m.tipo === 'traspaso' ? ' class="row--traspaso"' : '') + '>' +
+      var bCaj = [m.fecha, CC.fmt.fechaCorta(m.fecha), m.folio, m.concepto, m.categoria, m.referencia, m.entra || '', m.sale || ''].join(' ');
+      return '<tr data-cajrow="1" data-cajbusca="' + esc(bCaj) + '" data-cajentra="' + (m.entra || 0) + '" data-cajsale="' + (m.sale || 0) + '"' + (m.tipo === 'traspaso' ? ' class="row--traspaso"' : '') + '>' +
         '<td class="mono" style="font-size:12px;white-space:nowrap">' + esc(CC.fmt.fechaCorta(m.fecha)) + '</td>' +
         '<td class="mono" style="font-size:12px;white-space:nowrap">' + esc(m.folio) + '</td>' +
         '<td><div class="cellstack"><span>' + esc(m.concepto) + '</span>' +
@@ -367,18 +449,21 @@ CC.vistas.caja = {
         '<td class="r noprint">' + accion + '</td></tr>';
     }).join('');
 
-    out.push('<div class="panelbox"><div class="panelbox__head"><h3>' + esc(c.nombre) + ' · ' + esc(CC.fmt.periodo(p)) + '</h3>' +
-      '<div class="chips noprint"><button class="chip" data-accion="exportar">Exportar a Excel</button>' +
+    out.push('<div class="panelbox"><div class="panelbox__head" style="flex-wrap:wrap;gap:10px"><h3>' + esc(c.nombre) + ' · ' + esc(CC.fmt.periodo(p)) + '</h3>' +
+      CC.ui.cajaBuscar('qCaja', '', 'Buscar casa, usuario, folio o concepto…', 'search--sm') +
+      '<div class="chips noprint"><button class="chip is-on" data-accion="resumen">Resumen bancario de cuenta</button>' +
+      '<button class="chip" data-accion="exportar">Exportar a Excel</button>' +
       '<button class="chip" data-accion="saldos">Saldos iniciales</button></div></div>' +
-      '<div class="tablewrap"><table class="ledger"><thead><tr><th>Fecha</th><th>Folio</th><th>Concepto</th>' +
-      '<th class="r">Entra</th><th class="r">Sale</th><th class="r">Saldo</th><th class="noprint"></th></tr></thead><tbody>' +
-      '<tr class="ledger__grupo"><td colspan="5">Saldo al empezar el mes</td><td class="r">' + esc(CC.fmt.money2(e.inicial)) + '</td><td></td></tr>' +
+      '<div class="tablewrap"><table class="ledger" id="tablaCaja"><thead><tr><th>Fecha</th><th>Folio</th><th>Concepto</th>' +
+      '<th class="r">Ingreso</th><th class="r">Egreso</th><th class="r">' + (e.sinSaldo ? 'Flujo' : 'Saldo') + '</th><th class="noprint"></th></tr></thead><tbody>' +
+      (!e.sinSaldo ? '<tr class="ledger__grupo"><td colspan="5">Saldo inicial</td><td class="r">' + esc(CC.fmt.money2(e.inicial)) + '</td><td></td></tr>' : '') +
       (filas || '<tr><td colspan="7"><div class="empty"><strong>Sin movimientos este mes</strong></div></td></tr>') +
-      '</tbody><tfoot><tr><td colspan="3">Saldo al cerrar el mes</td><td class="r">' + esc(CC.fmt.money2(e.entradas)) +
-      '</td><td class="r">' + esc(CC.fmt.money2(e.salidas)) + '</td><td class="r">' + esc(CC.fmt.money2(e.final)) + '</td><td></td></tr></tfoot>' +
+      '</tbody><tfoot><tr><td colspan="3" id="cajPieCuenta">' + (e.sinSaldo ? 'Flujo del mes (' + e.filas.length + ' movimientos)' : 'Saldo final' + (e.historico ? ' (' + e.filas.length + ' movimientos)' : '')) + '</td><td class="r" id="cajPieEntra">' + esc(CC.fmt.money2(e.entradas)) +
+      '</td><td class="r" id="cajPieSale">' + esc(CC.fmt.money2(e.salidas)) + '</td><td class="r">' + esc(CC.fmt.money2(e.final)) + '</td><td></td></tr></tfoot>' +
       '</table></div></div>');
 
-    if (c.id === 'caja') {
+    // Mallorca, 13-nov: el arqueo de caja no lo usan (se quitó del menú); se ve solo si ya hay alguno
+    if (c.id === 'caja' && CC.Store.arqueos().length) {
       var arq = CC.Store.arqueos().slice(0, 5);
       out.push('<div class="panelbox"><div class="panelbox__head"><h3>Arqueos de caja</h3>' +
         '<button class="btn btn--sm btn--soft" data-accion="arqueo">Hacer arqueo</button></div>' +
@@ -404,6 +489,23 @@ CC.vistas.caja = {
     raiz.querySelectorAll('[data-vercuenta]').forEach(function (b) {
       b.onclick = function () { cuentaVista = b.getAttribute('data-vercuenta'); redibujar(); };
     });
+    CC.Historico.conectar(raiz);
+    var tblCaj = raiz.querySelector('#tablaCaja');
+    if (tblCaj) {
+      var pcOrig = (tblCaj.querySelector('#cajPieCuenta') || {}).textContent || '';
+      CC.ui.conectarBuscar(raiz, 'qCaja', function (txt) {
+        var n = 0, ent = 0, sal = 0;
+        tblCaj.querySelectorAll('tbody tr[data-cajrow]').forEach(function (tr) {
+          var ok = CC.ui.coincide(tr.getAttribute('data-cajbusca'), txt, true);
+          tr.hidden = !ok;
+          if (ok) { n++; ent += Number(tr.getAttribute('data-cajentra')) || 0; sal += Number(tr.getAttribute('data-cajsale')) || 0; }
+        });
+        var pc = tblCaj.querySelector('#cajPieCuenta'), pe = tblCaj.querySelector('#cajPieEntra'), ps = tblCaj.querySelector('#cajPieSale');
+        if (pc) pc.textContent = txt.trim() ? (n + (n === 1 ? ' movimiento filtrado' : ' movimientos filtrados')) : pcOrig;
+        if (pe) pe.textContent = CC.fmt.money2(ent);
+        if (ps) ps.textContent = CC.fmt.money2(sal);
+      });
+    }
     raiz.querySelectorAll('[data-tras]').forEach(function (b) {
       b.onclick = function () { formularioTraspaso(CC.Store.traspaso(b.getAttribute('data-tras'))); };
     });
@@ -411,20 +513,13 @@ CC.vistas.caja = {
       b.onclick = function () { CC.vistas.gastos.editar(b.getAttribute('data-egreso')); };
     });
     raiz.querySelectorAll('[data-cancelaring]').forEach(function (b) {
-      b.onclick = function () {
-        var ing = CC.Store.ingreso(b.getAttribute('data-cancelaring'));
-        if (!ing) return;
-        var fol = CC.Comprobantes.folio('I-', ing.folio);
-        CC.ui.pedirTexto('Cancelar el ingreso ' + fol, 'Deja de contar en ' + (ing.cuenta === 'caja' ? 'la caja chica' : 'el banco') +
-          ', pero el folio ' + fol + ' se queda a la vista con el motivo. ¿Por qué se cancela?',
-          'Cancelar ingreso', function (motivo) { CC.Store.cancelarIngreso(ing.id, motivo); CC.ui.toast('Ingreso ' + fol + ' cancelado'); });
-      };
+      b.onclick = function () { CC.Corregir.eliminar('ingreso', b.getAttribute('data-cancelaring')); };
     });
     raiz.querySelectorAll('[data-ing]').forEach(function (b) {
-      b.onclick = function () { CC.Comprobantes.descargar(CC.Comprobantes.reciboIngreso(b.getAttribute('data-ing'))); };
+      b.onclick = function () { CC.Vista.recibo('ingreso', b.getAttribute('data-ing')); };
     });
     raiz.querySelectorAll('[data-pago]').forEach(function (b) {
-      b.onclick = function () { CC.Comprobantes.descargar(CC.Comprobantes.reciboPago(b.getAttribute('data-pago'))); };
+      b.onclick = function () { CC.Vista.recibo('cuota', b.getAttribute('data-pago')); };
     });
   },
 
@@ -432,13 +527,15 @@ CC.vistas.caja = {
   ingreso: function () { formularioIngreso(); },
   arqueo: function () { formularioArqueo(); },
   saldos: function () { formularioSaldos(); },
+  resumen: function (ctx) { CC.Historico.resumen((CC.Store.cuenta(cuentaVista) || CC.Store.cuentas()[0]).id, ctx.periodo); },
   conciliar: function () { conciliacion(); },
   verConciliacion: function () { resultado(); },
   exportar: function (ctx) {
+    var cond = (CC.Store.condominio().nombre || 'Condominio').trim();
     var c = CC.Store.cuenta(cuentaVista);
-    var e = CC.Model.estadoCuentaBanco(cuentaVista, ctx.periodo);
-    CC.ui.descargarCSV(c.nombre + ' ' + CC.fmt.periodo(ctx.periodo), ['Fecha', 'Folio', 'Concepto', 'Referencia', 'Entra', 'Sale', 'Saldo'],
-      [['', '', 'Saldo al empezar el mes', '', '', '', e.inicial]].concat(e.filas.map(function (m) {
+    var e = movsCuentaVista(cuentaVista, ctx.periodo);
+    CC.ui.descargarCSV(cond + ' - ' + c.nombre + ' ' + CC.fmt.periodo(ctx.periodo), ['Fecha', 'Folio', 'Concepto', 'Referencia', 'Ingreso', 'Egreso', 'Saldo'],
+      [['', '', 'Saldo inicial', '', '', '', e.inicial]].concat(e.filas.map(function (m) {
         return [m.fecha, m.folio, m.concepto, m.referencia || '', m.entra || '', m.sale || '', m.saldo];
       })));
   }

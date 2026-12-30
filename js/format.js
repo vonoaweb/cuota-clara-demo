@@ -4,10 +4,6 @@
 window.CC = window.CC || {};
 
 CC.fmt = (function () {
-  var money0 = new Intl.NumberFormat('es-MX', {
-    style: 'currency', currency: 'MXN',
-    minimumFractionDigits: 0, maximumFractionDigits: 0
-  });
   var money2 = new Intl.NumberFormat('es-MX', {
     style: 'currency', currency: 'MXN',
     minimumFractionDigits: 2, maximumFractionDigits: 2
@@ -27,14 +23,14 @@ CC.fmt = (function () {
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
   return {
-    /** $1,234 — para cifras grandes de resumen */
-    money: function (n) { return money0.format(Math.round(Number(n) || 0)); },
+    /** $1,234.56 — también en los resúmenes: nada se redondea (Mallorca, 22-dic-2026: "que no omita los decimales") */
+    money: function (n) { return CC.fmt.money2(n); },
     /** $1,234.56 — para renglones de libro mayor */
     money2: function (n) { return money2.format(Number(n) || 0); },
     /** Con signo explicito: util en resultado del mes */
     moneySigno: function (n) {
-      var v = Math.round(Number(n) || 0);
-      return (v > 0 ? '+' : v < 0 ? '−' : '') + money0.format(Math.abs(v));
+      var v = Math.round((Number(n) || 0) * 100) / 100;
+      return (v > 0 ? '+' : v < 0 ? '-' : '') + money2.format(Math.abs(v));
     },
     pct: function (frac) { return pct1.format(Number(frac) || 0); },
     num: function (n) { return num2.format(Number(n) || 0); },
